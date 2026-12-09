@@ -40,7 +40,7 @@ The installer downloads this file. It is not part of the app itself.
 ## Electron and Chromium
 
 The app is built on Electron (MIT license). Electron's own license and the
-licenses of Chromium and its components are in `LICENSE` and
+licenses of Chromium and its components are in `LICENSE.electron.txt` and
 `LICENSES.chromium.html` inside the app bundle.
 
 ## npm packages
