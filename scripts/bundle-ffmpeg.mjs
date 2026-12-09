@@ -1,8 +1,14 @@
 /**
  * Puts static Apple Silicon builds of ffmpeg and ffprobe in `bin/`, which
  * electron-builder copies into the packaged app, so the team's Macs need
- * neither Homebrew nor their own ffmpeg. Each download is checked against
- * the checksum its publisher lists beside it.
+ * neither Homebrew nor their own ffmpeg.
+ *
+ * Two checks, neither of which trusts the download server:
+ *  - each zip must match a SHA-256 kept in this file (recorded 2026-12-09,
+ *    when it also matched the publisher's .sha256 and an earlier download);
+ *  - each binary must carry a valid Apple Developer ID signature from the
+ *    publisher's team before it is installed or run.
+ * Moving to a new release means updating RELEASE_URL and both hashes.
  *
  * Usage: npm run bundle-ffmpeg [-- --force]
  */
@@ -25,14 +31,22 @@ import { join } from 'node:path'
  * one release so every build of the app ships the same binaries.
  */
 const RELEASE_URL = 'https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1'
-const BINARIES = ['ffmpeg', 'ffprobe']
+
+/** SHA-256 of each release zip. */
+const EXPECTED_SHA256 = {
+  ffmpeg: '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1',
+  ffprobe: '6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd'
+}
+
+/** Apple Developer ID team of Martin Riedl, who signs these builds. */
+const PUBLISHER_TEAM_ID = 'KU3N25YGLU'
 
 const binDirectory = join(import.meta.dirname, '..', 'bin')
 const force = process.argv.includes('--force')
 
 mkdirSync(binDirectory, { recursive: true })
 
-for (const binary of BINARIES) {
+for (const binary of Object.keys(EXPECTED_SHA256)) {
   const target = join(binDirectory, binary)
 
   if (existsSync(target) && !force) {
@@ -47,21 +61,18 @@ for (const binary of BINARIES) {
     const archive = Buffer.from(
       await download(`${RELEASE_URL}/${binary}.zip`).then((r) => r.arrayBuffer())
     )
-    const expected = (await download(`${RELEASE_URL}/${binary}.zip.sha256`).then((r) => r.text()))
-      .trim()
-      .split(/\s+/)[0]
-      .toLowerCase()
     const actual = createHash('sha256').update(archive).digest('hex')
 
-    if (expected !== actual) {
+    if (actual !== EXPECTED_SHA256[binary]) {
       throw new Error(
-        `The ${binary} download does not match its published checksum. Nothing was installed.`
+        `The ${binary} download does not match the checksum pinned in this script. Nothing was installed.`
       )
     }
 
     const archivePath = join(workspace, `${binary}.zip`)
     writeFileSync(archivePath, archive)
     execFileSync('unzip', ['-q', '-o', archivePath, binary, '-d', workspace])
+    verifySignature(join(workspace, binary))
     renameSync(join(workspace, binary), target)
     chmodSync(target, 0o755)
 
@@ -69,6 +80,22 @@ for (const binary of BINARIES) {
     console.log(`${binary}: ${version}`)
   } finally {
     rmSync(workspace, { recursive: true, force: true })
+  }
+}
+
+/** Throw unless `path` is validly signed by the publisher's Developer ID team. */
+function verifySignature(path) {
+  try {
+    execFileSync('codesign', [
+      '--verify',
+      '--strict',
+      `-R=anchor apple generic and certificate leaf[subject.OU] = "${PUBLISHER_TEAM_ID}"`,
+      path
+    ])
+  } catch {
+    throw new Error(
+      `${path} is not signed by the expected publisher (team ${PUBLISHER_TEAM_ID}). Nothing was installed.`
+    )
   }
 }
 
