@@ -1,6 +1,6 @@
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { openDatabase } from './database'
+import { describe, expect, it, vi } from 'vitest'
+import { openDatabase, watchOutsideChanges } from './database'
 import { temporaryDirectory } from './test-support'
 
 describe('openDatabase', () => {
@@ -24,5 +24,31 @@ describe('openDatabase', () => {
         .prepare("insert into sections (project_id, position, title) values (99, 1, 'Menus')")
         .run()
     ).toThrow(/FOREIGN KEY/)
+  })
+
+  it('opens a database another connection already brought up to date', () => {
+    const location = join(temporaryDirectory(), 'editor.sqlite')
+    const first = openDatabase(location)
+
+    expect(() => openDatabase(location)).not.toThrow()
+    expect(first.prepare('pragma user_version').get()).toEqual({ user_version: 2 })
+  })
+})
+
+describe('watchOutsideChanges', () => {
+  it('reports commits from another connection, not its own', async () => {
+    const location = join(temporaryDirectory(), 'editor.sqlite')
+    const app = openDatabase(location)
+    const claude = openDatabase(location)
+    const listener = vi.fn()
+    const stop = watchOutsideChanges(app, listener, 10)
+
+    app.prepare("insert into projects (title) values ('Own change')").run()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(listener).not.toHaveBeenCalled()
+
+    claude.prepare("insert into projects (title) values ('Outside change')").run()
+    await vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(1))
+    stop()
   })
 })

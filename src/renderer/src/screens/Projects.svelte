@@ -39,6 +39,9 @@
     }
   }
 
+  // Claude's changes, made through the MCP server, show up as they are saved.
+  $effect(() => window.editor.onOutsideChange(() => refresh()))
+
   refresh()
 </script>
 

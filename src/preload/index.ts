@@ -68,6 +68,12 @@ const editor: EditorApi = {
     addFromLibrary: (projectId, libraryFileIds) =>
       call('sections:add-from-library', projectId, libraryFileIds)
   },
+  onOutsideChange: (listener) => {
+    const forward = (): void => listener()
+    ipcRenderer.on('database:changed', forward)
+
+    return () => ipcRenderer.off('database:changed', forward)
+  },
   fileUrl: (id) => `media://file/${id}`,
   exportUrl: (id) => `media://export/${id}`
 }

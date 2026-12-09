@@ -220,6 +220,11 @@ export interface EditorApi {
     /** Each library file becomes a section, in file-name order. */
     addFromLibrary(projectId: number, libraryFileIds: number[]): Promise<number>
   }
+  /**
+   * Called when something outside the app (Claude, through the MCP server)
+   * changes projects or the library; returns a function that stops listening.
+   */
+  onOutsideChange(listener: () => void): () => void
   /** The URL a `<video>` element plays a library file from. */
   fileUrl(id: number): string
   /** The URL a `<video>` element plays an export from. */

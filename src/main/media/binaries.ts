@@ -1,7 +1,7 @@
 import { accessSync, constants } from 'node:fs'
 import { join } from 'node:path'
 
-export type Binary = 'ffmpeg' | 'ffprobe'
+export type Binary = 'ffmpeg' | 'ffprobe' | 'whisper-cli'
 
 export interface BinaryLocations {
   /** `EDITOR_FFMPEG` / `EDITOR_FFPROBE`, for pointing at a specific build. */

@@ -88,6 +88,9 @@ export function openDatabase(location: string): DatabaseSync {
   const database = new DatabaseSync(location)
 
   database.exec('pragma foreign_keys = on')
+  // The app and the MCP server (src/mcp) share this file. A writer that finds
+  // the other one mid-write waits for it instead of failing at once.
+  database.exec('pragma busy_timeout = 5000')
 
   if (location !== ':memory:') {
     database.exec('pragma journal_mode = wal')
@@ -107,7 +110,10 @@ export function transaction<T>(database: DatabaseSync, work: () => T): T {
     return work()
   }
 
-  database.exec('begin')
+  // `immediate` takes the write lock up front. A deferred transaction that
+  // reads first and writes later fails outright, with no wait, when the other
+  // process wrote in between.
+  database.exec('begin immediate')
 
   try {
     const result = work()
@@ -120,15 +126,26 @@ export function transaction<T>(database: DatabaseSync, work: () => T): T {
   }
 }
 
+/**
+ * The version is read inside each write transaction, so when the app and the
+ * MCP server open the database at the same moment, whichever goes second
+ * finds the work done instead of running a migration twice.
+ */
 function migrate(database: DatabaseSync): void {
-  const { user_version: current } = database.prepare('pragma user_version').get() as {
-    user_version: number
-  }
-
-  for (let version = current; version < MIGRATIONS.length; version++) {
-    database.exec('begin')
+  for (;;) {
+    database.exec('begin immediate')
 
     try {
+      const { user_version: version } = database.prepare('pragma user_version').get() as {
+        user_version: number
+      }
+
+      if (version >= MIGRATIONS.length) {
+        database.exec('commit')
+
+        return
+      }
+
       database.exec(MIGRATIONS[version])
       database.exec(`pragma user_version = ${version + 1}`)
       database.exec('commit')
@@ -137,4 +154,35 @@ function migrate(database: DatabaseSync): void {
       throw error
     }
   }
+}
+
+/**
+ * Call `listener` when another process (the MCP server Claude uses) commits a
+ * change to the database. SQLite bumps `data_version` only for commits made
+ * through other connections, so the app's own writes don't count. Checked
+ * every `intervalMs`; returns a function that stops watching.
+ */
+export function watchOutsideChanges(
+  database: DatabaseSync,
+  listener: () => void,
+  intervalMs = 1000
+): () => void {
+  const read = (): number =>
+    (database.prepare('pragma data_version').get() as { data_version: number }).data_version
+  let seen = read()
+  const timer = setInterval(() => {
+    try {
+      const now = read()
+
+      if (now !== seen) {
+        seen = now
+        listener()
+      }
+    } catch {
+      // A busy or closing database is checked again next time.
+    }
+  }, intervalMs)
+  timer.unref?.()
+
+  return () => clearInterval(timer)
 }

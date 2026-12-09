@@ -259,15 +259,19 @@
     return `${count} (−${formatDuration(removed)})`
   }
 
-  // Changes made outside the app (by Claude, writing to the database) show
-  // up when the window comes back to the front.
+  // Changes made outside the app (by Claude, through the MCP server) show up
+  // as they are saved, and again whenever the window comes back to the front.
   $effect(() => {
     const onFocus = (): void => {
       refresh()
     }
     window.addEventListener('focus', onFocus)
+    const stopWatching = window.editor.onOutsideChange(onFocus)
 
-    return () => window.removeEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      stopWatching()
+    }
   })
 
   // Progress arrives as events while an export runs; a finished export reloads everything.

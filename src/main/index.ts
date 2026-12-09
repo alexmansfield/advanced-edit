@@ -1,7 +1,7 @@
 import { app, BrowserWindow, protocol, shell } from 'electron'
 import { join } from 'node:path'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
-import { openDatabase } from './database'
+import { openDatabase, watchOutsideChanges } from './database'
 import { registerIpc } from './ipc'
 import { Library } from './library/library'
 import { Projects } from './projects/projects'
@@ -9,6 +9,7 @@ import { Sections } from './projects/sections'
 import { findBinary } from './media/binaries'
 import { ffprobe } from './media/probe'
 import { computePeaks, WaveformCache } from './media/waveform'
+import { pruneTranscripts } from './media/transcribe'
 import { mediaTargetFromUrl, serveVideo } from './media/serve'
 import { Exports } from './export/exports'
 import { ExportFailed, ffmpegEncoder } from './export/ffmpeg'
@@ -138,6 +139,7 @@ app.whenReady().then(() => {
     .catch((error) => console.error('Clearing interrupted exports failed:', error))
   cache.prune(EXPORT_SETTINGS.mezzanineTtlDays).catch(() => {})
   waveforms.prune(EXPORT_SETTINGS.mezzanineTtlDays).catch(() => {})
+  pruneTranscripts(join(userData, 'transcripts'), EXPORT_SETTINGS.mezzanineTtlDays).catch(() => {})
   app.on('before-quit', () => exports.abortAll())
 
   protocol.handle('media', (request) => {
@@ -162,6 +164,14 @@ app.whenReady().then(() => {
     waveforms
   })
   createWindow()
+
+  // Claude edits through the MCP server (src/mcp), a separate process writing
+  // to the same database; the screens reload when it does.
+  watchOutsideChanges(database, () => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      window.webContents.send('database:changed')
+    }
+  })
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
