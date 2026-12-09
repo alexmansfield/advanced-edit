@@ -1,34 +1,121 @@
 # Advanced Edit
 
-An Electron application with Svelte and TypeScript
+A Mac app for turning screen recordings into one demo video. A **project** is a
+list of **sections**, each playing one recorded file. You trim each section,
+cut out the stretches you don't want, put the sections in order, and export a
+single MP4. Your recordings are never changed: trims and cuts are only notes
+the export follows.
 
-## Recommended IDE Setup
+It comes with an MCP server, so Claude Code can do the editing with you: read
+what's said in each recording, find dead air, look at what's on screen, and
+make labelled cuts you can review in the app.
 
-- [VSCode](https://code.visualstudio.com/) + [ESLint](https://marketplace.visualstudio.com/items?itemName=dbaeumer.vscode-eslint) + [Prettier](https://marketplace.visualstudio.com/items?itemName=esbenp.prettier-vscode) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode)
+## Install
 
-## Project Setup
-
-### Install
-
-```bash
-$ npm install
-```
-
-### Development
-
-```bash
-$ npm run dev
-```
-
-### Build
+You need a Mac with Apple silicon (M1 or later) running macOS 13 Ventura or
+later, and about 2 GB of free disk space.
 
 ```bash
-# For windows
-$ npm run build:win
-
-# For macOS
-$ npm run build:mac
-
-# For Linux
-$ npm run build:linux
+curl -fsSL https://github.com/alexmansfield/advanced-edit/releases/latest/download/install.sh | bash
 ```
+
+The installer:
+
+1. downloads the app and checks it against the release's checksums;
+2. puts it in `/Applications` (or `~/Applications` if you can't write to
+   `/Applications`);
+3. downloads the speech model used for transcripts (1.6 GB, once). To skip
+   it, add `-s -- --skip-model` after `bash`;
+4. registers the MCP server with Claude Code as `advanced-edit`, if
+   [Claude Code](https://claude.com/claude-code) is installed. If it isn't,
+   the installer prints the command to run once it is.
+
+Nothing needs `sudo`. ffmpeg and whisper.cpp come inside the app, so you don't
+need Homebrew.
+
+**Why there's no security warning:** the app is ad-hoc signed but not
+notarized by Apple. macOS only warns about apps that carry a "downloaded from
+the internet" flag, which browsers add but `curl` doesn't. If you download the
+zip in a browser instead, macOS will refuse to open it; use the install
+command.
+
+### Update
+
+Run the install command again. It replaces the app and keeps your projects.
+
+### Uninstall
+
+```bash
+rm -rf "/Applications/Advanced Edit.app" "$HOME/Library/Application Support/Advanced Edit"
+claude mcp remove advanced-edit -s user
+```
+
+Your recordings and exported videos are your own files and stay where they
+are.
+
+## Using it with Claude
+
+After installing, start a new Claude Code session. Claude can then see your
+projects and library, and you can ask for things like:
+
+- "Transcribe section 2 of my demo project and suggest what to cut to get it
+  under a minute."
+- "Find the long pauses in the Overview section and cut them."
+- "Move the Settings section to the end and export the project to
+  ~/Movies/demo.mp4."
+
+Claude labels every cut it makes, and the app shows changes within a second or
+two, so you can check each one in the player. Claude asks before making large
+cuts. Before its first change in each session, the MCP server backs up your
+projects to `~/Library/Application Support/Advanced Edit/backups` (the last 10
+are kept).
+
+The server runs on your Mac only. It listens on no network port, and
+transcripts are made locally with whisper.cpp.
+
+## Development
+
+```bash
+npm install
+npm run bundle-ffmpeg    # pinned, checksummed ffmpeg and ffprobe into bin/
+npm run bundle-whisper   # builds whisper-cli into bin/ (needs cmake and the Xcode command line tools)
+npm run dev              # the app, rebuilding on changes
+npm test
+npm run typecheck
+npm run lint
+```
+
+To use your development build's MCP server in Claude Code (`npm run dev`
+builds it to `out/main/mcp.js`):
+
+```bash
+claude mcp add -s user advanced-edit -e ELECTRON_RUN_AS_NODE=1 -- \
+  "$PWD/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" "$PWD/out/main/mcp.js"
+```
+
+Run `/mcp` in Claude Code to reconnect after changing the server's code. The
+environment variables the server reads are listed at the top of
+`src/mcp/index.ts`.
+
+### Releasing
+
+```bash
+npm run release -- --build-only   # build and check, publish nothing
+npm run release                   # then tag, push and publish a GitHub prerelease, after asking
+```
+
+Raise `version` in `package.json` first. The release script runs the tests,
+builds the app, checks it (ad-hoc signature, bundled tools, and the packaged
+MCP server answering), and writes the zip, `SHA256SUMS` and a version-stamped
+`install.sh` to `dist/release`. A new release starts as a prerelease, so the
+install command keeps installing the previous one until you've tried it on
+another Mac and run:
+
+```bash
+gh release edit v<version> --prerelease=false --latest
+```
+
+## License
+
+MIT; see [LICENSE](LICENSE). The app ships ffmpeg (GPL) and whisper.cpp (MIT)
+as separate programs; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
