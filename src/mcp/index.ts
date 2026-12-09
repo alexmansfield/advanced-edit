@@ -28,13 +28,17 @@ import { ffprobe } from '../main/media/probe'
 import { TranscriptCache, whisperTranscriber } from '../main/media/transcribe'
 import { Projects } from '../main/projects/projects'
 import { Sections } from '../main/projects/sections'
+import {
+  APP_NAME,
+  applicationSupportFolder,
+  LEGACY_APP_NAME,
+  moveLegacyUserData
+} from '../main/user-data'
 import { backUpOnce } from './backup'
 import { createEditorServer } from './server'
 
 /** The app's data folder: where Electron puts it for this app's name. */
-const userData =
-  process.env['EDITOR_USER_DATA'] ??
-  join(homedir(), 'Library', 'Application Support', 'Advanced Evaluations Video Editor')
+const userData = process.env['EDITOR_USER_DATA'] ?? applicationSupportFolder(APP_NAME)
 
 const WHISPER_MODEL =
   process.env['EDITOR_WHISPER_MODEL'] ??
@@ -48,6 +52,11 @@ const bundledDirectory =
   ].find((directory) => existsSync(directory)) ?? join(__dirname, '..', '..', 'bin')
 
 async function main(): Promise<void> {
+  if (!process.env['EDITOR_USER_DATA']) {
+    // Claude may start the server before the renamed app has moved its data.
+    moveLegacyUserData(userData, applicationSupportFolder(LEGACY_APP_NAME))
+  }
+
   const databasePath = join(userData, 'editor.sqlite')
 
   if (!existsSync(databasePath)) {

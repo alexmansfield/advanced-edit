@@ -1,5 +1,5 @@
 {
-  "name": "advanced-evaluations-video-editor",
+  "name": "advanced-edit",
   "version": "1.0.0",
   "description": "Join recorded sections into one demo video",
   "main": "./out/main/index.js",
@@ -45,5 +45,5 @@
     "vite": "^8.3.4",
     "vitest": "^5.1.2"
   },
-  "productName": "Advanced Evaluations Video Editor"
+  "productName": "Advanced Edit"
 }

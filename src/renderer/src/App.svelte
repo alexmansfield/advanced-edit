@@ -18,7 +18,7 @@
 </script>
 
 <header class="app__bar">
-  <span class="app__brand">Advanced Evaluations Video Editor</span>
+  <span class="app__brand">Advanced Edit</span>
   <nav class="app__nav" aria-label="Main">
     <a
       class="app__link"

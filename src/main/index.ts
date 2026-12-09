@@ -15,6 +15,12 @@ import { Exports } from './export/exports'
 import { ExportFailed, ffmpegEncoder } from './export/ffmpeg'
 import { MezzanineCache } from './export/mezzanine-cache'
 import { EXPORT_SETTINGS } from './export/settings'
+import {
+  APP_NAME,
+  applicationSupportFolder,
+  LEGACY_APP_NAME,
+  moveLegacyUserData
+} from './user-data'
 
 /**
  * `media://file/<id>` plays library files. It must be registered before the
@@ -26,6 +32,9 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true }
   }
 ])
+
+// The app was renamed; bring the data from its old folder before anything opens it.
+moveLegacyUserData(app.getPath('userData'), applicationSupportFolder(LEGACY_APP_NAME))
 
 /** Where the app's own ffmpeg/ffprobe are: `bin/` in dev, `Resources/bin` when packaged. */
 const bundledBinDirectory = app.isPackaged
@@ -53,7 +62,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 640,
     show: false,
-    title: 'Advanced Evaluations Video Editor',
+    title: APP_NAME,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -79,7 +88,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
-  electronApp.setAppUserModelId('com.advancedevaluations.videoeditor')
+  electronApp.setAppUserModelId('com.advancedevaluations.advancededit')
 
   // The packaged app takes its icon from build/icon.icns; in development the
   // Dock would otherwise show Electron's own.

@@ -1,5 +1,5 @@
-appId: com.advancedevaluations.videoeditor
-productName: Advanced Evaluations Video Editor
+appId: com.advancedevaluations.advancededit
+productName: Advanced Edit
 directories:
   buildResources: build
 files:

@@ -1,4 +1,4 @@
-# advancedevaluations-video-editor-electron
+# Advanced Edit
 
 An Electron application with Svelte and TypeScript
 

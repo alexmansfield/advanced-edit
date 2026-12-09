@@ -40,7 +40,7 @@ const DEFAULT_PAD_MS = 150
 const STILL_SHARE = 0.8
 const MOST_FRAMES = 12
 
-const INSTRUCTIONS = `Edits projects in the Advanced Evaluations Video Editor, the Mac app on this computer that joins recorded sections into one demo video.
+const INSTRUCTIONS = `Edits projects in Advanced Edit, the Mac app on this computer that joins recorded sections into one demo video.
 
 Words: a project holds ordered sections; each section plays one library file (or none yet). A trim sets where the section starts and ends in its file; a cut is a labelled stretch of the file left out. Files are never changed: trims and cuts are only notes the export follows. Export joins every section into one MP4.
 
@@ -54,7 +54,7 @@ The app shows changes within a second or two. Each first change after the server
 export function createEditorServer(options: EditorServerOptions): McpServer {
   const { database, library, projects, sections, exports } = options
   const server = new McpServer(
-    { name: 'video-editor', version: '1.0.0' },
+    { name: 'advanced-edit', version: '1.0.0' },
     { instructions: INSTRUCTIONS }
   )
 
