@@ -1,19 +1,22 @@
 <!--
   One project: its export and frame, then its sections in order, each with
-  its file (or waiting for one), and the dialogs for editing sections,
-  picking files and trimming.
+  its file (or waiting for one). Titles are edited where they stand; a
+  section is reordered by its drag handle (or the arrow keys on it), and
+  opened up to see its file's details and play, trim and cut it in place.
+  Every file comes from the library picker, which also adds new files.
 -->
 <script lang="ts">
   import type { ExportStatus, Project, Section } from '../../../shared/api'
+  import { tick } from 'svelte'
   import { ratioLabel } from '../../../shared/aspect-ratio'
   import { keptDuration } from '../../../shared/cuts'
-  import CutsDialog from '../components/CutsDialog.svelte'
   import Dialog from '../components/Dialog.svelte'
   import ExportCard from '../components/ExportCard.svelte'
   import FrameCard from '../components/FrameCard.svelte'
+  import Icon from '../components/Icon.svelte'
+  import InlineTitle from '../components/InlineTitle.svelte'
   import LibraryPicker from '../components/LibraryPicker.svelte'
-  import SectionPlayer from '../components/SectionPlayer.svelte'
-  import TrimDialog from '../components/TrimDialog.svelte'
+  import SectionEditor from '../components/SectionEditor.svelte'
   import { formatClock, formatDuration } from '../format'
 
   interface Props {
@@ -28,33 +31,24 @@
   let loadError: string | null = $state(null)
   /** A message to show beside one section, or (key 0) under the list. */
   let messages: Record<number, string> = $state({})
-  let playingId: number | null = $state(null)
-  let isReadingFiles = $state(false)
-
-  // Section dialog
-  let isEditingSection = $state(false)
-  let editingSectionId: number | null = $state(null)
-  let sectionTitle = $state('')
-  let sectionNotes = $state('')
-  let sectionError: string | null = $state(null)
-
-  // Project dialogs
-  let isEditingProject = $state(false)
-  let projectTitle = $state('')
-  let projectDescription = $state('')
-  let projectError: string | null = $state(null)
+  /** The section opened up to play, trim and cut; one at a time. */
+  let openId: number | null = $state(null)
+  /** The section just added, whose title opens ready to type over. */
+  let newSectionId: number | null = $state(null)
   let isConfirmingDelete = $state(false)
 
-  // Library and trim dialogs
   let isPickingFromLibrary = $state(false)
   let pickingFor: Section | null = $state(null)
-  let isTrimming = $state(false)
-  let trimming: Section | null = $state(null)
-  let isCutting = $state(false)
-  let cuttingId: number | null = $state(null)
-  /** The section being cut, as last loaded, so the dialog sees its new cuts. */
-  const cutting = $derived(
-    (project as Project | null)?.sections.find((section) => section.id === cuttingId) ?? null
+
+  // Reordering by drag: the section held, and the gap (0 = before the first) it would drop into.
+  let draggingId: number | null = $state(null)
+  let dropGap: number | null = $state(null)
+  const draggingIndex = $derived(
+    (project as Project | null)?.sections.findIndex((section) => section.id === draggingId) ?? -1
+  )
+  /** The gap to mark, unless dropping there would leave the section where it is. */
+  const shownGap = $derived(
+    dropGap === null || dropGap === draggingIndex || dropGap === draggingIndex + 1 ? null : dropGap
   )
 
   /** Counts reloads, so a slow one that finishes after a newer one is ignored. */
@@ -91,37 +85,103 @@
     await refresh()
   }
 
-  function openNewSection(): void {
-    editingSectionId = null
-    sectionTitle = ''
-    sectionNotes = ''
-    sectionError = null
-    isEditingSection = true
+  /** Add a section at the end with its title ready to type over. */
+  function addSection(): void {
+    change(0, async () => {
+      const id = await window.editor.sections.add(projectId, 'New section', null)
+      newSectionId = id
+    })
   }
 
-  function openEditSection(section: Section): void {
-    editingSectionId = section.id
-    sectionTitle = section.title
-    sectionNotes = section.notes ?? ''
-    sectionError = null
-    isEditingSection = true
+  /** Rename the section, keeping its notes (not shown for now). */
+  async function renameSection(section: Section, title: string): Promise<void> {
+    await window.editor.sections.update(section.id, title, section.notes)
+    await refresh()
   }
 
-  async function saveSection(event: SubmitEvent): Promise<void> {
-    event.preventDefault()
+  /** Rename the project, keeping its description (not shown for now). */
+  async function renameProject(title: string): Promise<void> {
+    await window.editor.projects.update(projectId, title, project?.description ?? null)
+    await refresh()
+  }
 
-    try {
-      if (editingSectionId === null) {
-        await window.editor.sections.add(projectId, sectionTitle, sectionNotes)
-      } else {
-        await window.editor.sections.update(editingSectionId, sectionTitle, sectionNotes)
-      }
-
-      isEditingSection = false
-      await refresh()
-    } catch (failure) {
-      sectionError = (failure as Error).message
+  /** Move a section from one place to another, showing the new order before it's saved. */
+  function reorder(section: Section, from: number, to: number): void {
+    if (!project || to === from || to < 0 || to >= project.sections.length) {
+      return
     }
+
+    const order = [...project.sections]
+    order.splice(to, 0, ...order.splice(from, 1))
+    project = { ...project, sections: order }
+    change(section.id, () => window.editor.sections.moveTo(section.id, to))
+  }
+
+  function onHandleDragStart(event: DragEvent, section: Section): void {
+    const card = (event.currentTarget as HTMLElement).closest<HTMLElement>('.card')
+
+    if (!event.dataTransfer || !card) {
+      return
+    }
+
+    const box = card.getBoundingClientRect()
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('application/x-section', String(section.id))
+    event.dataTransfer.setDragImage(card, event.clientX - box.left, event.clientY - box.top)
+    draggingId = section.id
+  }
+
+  function onListDragOver(event: DragEvent): void {
+    if (draggingId === null) {
+      return
+    }
+
+    event.preventDefault()
+    event.dataTransfer!.dropEffect = 'move'
+    const slot = (event.target as HTMLElement).closest<HTMLElement>('[data-index]')
+
+    if (slot) {
+      const box = slot.getBoundingClientRect()
+      const index = Number(slot.dataset.index)
+      dropGap = event.clientY < box.top + box.height / 2 ? index : index + 1
+    }
+  }
+
+  function onListDrop(event: DragEvent): void {
+    const section = project?.sections[draggingIndex]
+
+    if (!section || dropGap === null) {
+      return
+    }
+
+    event.preventDefault()
+    reorder(section, draggingIndex, dropGap > draggingIndex ? dropGap - 1 : dropGap)
+    endDrag()
+  }
+
+  function endDrag(): void {
+    draggingId = null
+    dropGap = null
+  }
+
+  /** Up and down arrows on the handle move the section, keeping focus on the handle. */
+  async function onHandleKey(event: KeyboardEvent, section: Section, index: number): Promise<void> {
+    const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+
+    if (step === 0) {
+      return
+    }
+
+    event.preventDefault()
+    reorder(section, index, index + step)
+    await tick()
+    document.querySelector<HTMLElement>(`[data-handle="${section.id}"]`)?.focus()
+  }
+
+  /** Close the menu the item is in, then do what it says. */
+  function fromMenu(event: MouseEvent, action: () => void): void {
+    ;(event.currentTarget as HTMLElement).closest<HTMLElement>('[popover]')?.hidePopover()
+    action()
   }
 
   function removeSection(section: Section): void {
@@ -130,37 +190,9 @@
     }
   }
 
-  function chooseFile(section: Section): void {
-    change(section.id, async () => {
-      const result = await window.editor.sections.chooseFile(section.id)
-
-      if (result.refused) {
-        throw new Error(`${result.refused} isn't a video this app can read.`)
-      }
-    })
-  }
-
   function clearFile(section: Section): void {
     if (confirm('Remove the file from this section? It stays in the library.')) {
       change(section.id, () => window.editor.sections.clearFile(section.id))
-    }
-  }
-
-  async function addFromFiles(): Promise<void> {
-    isReadingFiles = true
-
-    try {
-      await change(0, async () => {
-        const result = await window.editor.sections.addFromFiles(projectId)
-
-        if (result.refused.length > 0) {
-          throw new Error(
-            `Not added, because they aren't videos this app can read: ${result.refused.join(', ')}`
-          )
-        }
-      })
-    } finally {
-      isReadingFiles = false
     }
   }
 
@@ -179,38 +211,20 @@
     await refresh()
   }
 
-  function openCuts(section: Section): void {
-    cuttingId = section.id
-    isCutting = true
-  }
-
-  function openTrim(section: Section): void {
-    trimming = section
-    isTrimming = true
-  }
-
-  function openEditProject(): void {
-    projectTitle = project?.title ?? ''
-    projectDescription = project?.description ?? ''
-    projectError = null
-    isEditingProject = true
-  }
-
-  async function saveProject(event: SubmitEvent): Promise<void> {
-    event.preventDefault()
-
-    try {
-      await window.editor.projects.update(projectId, projectTitle, projectDescription)
-      isEditingProject = false
-      await refresh()
-    } catch (failure) {
-      projectError = (failure as Error).message
-    }
-  }
-
   async function deleteProject(): Promise<void> {
     await window.editor.projects.delete(projectId)
     onBack()
+  }
+
+  /** How long the section runs in the export, after its trim and cuts. */
+  function lengthOf(section: Section): string | null {
+    const file = section.file
+
+    return file === null
+      ? null
+      : formatDuration(
+          keptDuration(file.durationMs, section.trimStartMs, section.trimEndMs, section.cuts)
+        )
   }
 
   function describe(section: Section): string {
@@ -219,9 +233,7 @@
 
     return [
       `${file.displayWidth}×${file.displayHeight} (${ratioLabel({ width: file.displayWidth, height: file.displayHeight })})`,
-      formatDuration(
-        keptDuration(file.durationMs, section.trimStartMs, section.trimEndMs, section.cuts)
-      ),
+      `file ${formatDuration(file.durationMs)}`,
       isTrimmed
         ? `Trimmed ${formatClock(section.trimStartMs ?? 0)}–${section.trimEndMs === null ? 'end' : formatClock(section.trimEndMs)}`
         : null,
@@ -289,10 +301,10 @@
           <a href="#projects" onclick={(event) => (event.preventDefault(), onBack())}>Projects</a>
           <span aria-hidden="true">›</span>
         </nav>
-        <h1 class="page__title">{project.title}</h1>
-        <p class="page__lede">{project.description ?? 'Each section is recorded on its own.'}</p>
+        <h1 class="page__title">
+          <InlineTitle value={project.title} label="project title" onSave={renameProject} />
+        </h1>
       </div>
-      <button class="btn btn--ghost btn--s" type="button" onclick={openEditProject}>Rename…</button>
     </header>
 
     {#if exportStatus}
@@ -305,155 +317,155 @@
       />
     {/if}
 
-    {#each project.sections as section, index (section.id)}
-      {@const file = section.file}
-      <section class="card">
-        <div class="card__header">
-          <div>
-            <h2 class="card__title">{index + 1}. {section.title}</h2>
-            {#if section.notes}
-              <p class="card__lede notes">{section.notes}</p>
-            {/if}
-          </div>
-          <div class="cluster">
-            <button
-              class="btn btn--ghost btn--icon btn--s"
-              type="button"
-              aria-label="Move earlier"
-              title="Move earlier"
-              disabled={index === 0}
-              onclick={() => change(section.id, () => window.editor.sections.move(section.id, -1))}
-            >
-              ↑
-            </button>
-            <button
-              class="btn btn--ghost btn--icon btn--s"
-              type="button"
-              aria-label="Move later"
-              title="Move later"
-              disabled={index === project.sections.length - 1}
-              onclick={() => change(section.id, () => window.editor.sections.move(section.id, 1))}
-            >
-              ↓
-            </button>
-            <button
-              class="btn btn--ghost btn--s"
-              type="button"
-              onclick={() => openEditSection(section)}
-            >
-              Edit
-            </button>
-            <button
-              class="btn btn--ghost btn--s"
-              type="button"
-              data-intent="danger"
-              onclick={() => removeSection(section)}
-            >
-              Delete
-            </button>
-          </div>
-        </div>
-
-        <div class="card__body">
-          {#if file === null}
-            <p class="text-secondary">No file yet.</p>
-          {:else}
-            <div class="row">
-              <div class="row__body">
-                <div class="row__title">
-                  {file.filename}
-                  {#if file.status === 'missing'}
-                    <span class="badge" data-intent="danger">File missing</span>
-                  {:else if file.status === 'changed'}
-                    <span class="badge" data-intent="warning">File changed</span>
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="sections" ondragover={onListDragOver} ondrop={onListDrop}>
+      {#each project.sections as section, index (section.id)}
+        {@const file = section.file}
+        {@const canOpen = file !== null && file.status !== 'missing'}
+        {@const isOpen = canOpen && openId === section.id}
+        <div
+          class="sections__slot"
+          class:sections__slot--drop-before={shownGap === index}
+          class:sections__slot--drop-after={shownGap === project.sections.length &&
+            index === project.sections.length - 1}
+          data-index={index}
+        >
+          <section class="card" class:sections__card--dragging={draggingId === section.id}>
+            <div class="card__header sections__header">
+              <button
+                class="sections__handle"
+                type="button"
+                draggable="true"
+                data-handle={section.id}
+                aria-label="Move {section.title}. Up and down arrows move it."
+                title="Drag to reorder"
+                ondragstart={(event) => onHandleDragStart(event, section)}
+                ondragend={endDrag}
+                onkeydown={(event) => onHandleKey(event, section, index)}
+              >
+                <Icon name="grip" />
+              </button>
+              <h2 class="card__title sections__title">
+                <span class="sections__number">{index + 1}.</span>
+                <InlineTitle
+                  value={section.title}
+                  label="section title"
+                  startEditing={newSectionId === section.id}
+                  onSave={(title) => renameSection(section, title)}
+                />
+              </h2>
+              {#if file?.status === 'missing'}
+                <span class="badge" data-intent="danger">File missing</span>
+              {:else if file?.status === 'changed'}
+                <span class="badge" data-intent="warning">File changed</span>
+              {/if}
+              {#if file !== null}
+                <span class="sections__length text-secondary" title="Length in the export">
+                  {lengthOf(section)}
+                </span>
+              {/if}
+              <div class="sections__controls">
+                <button
+                  class="btn btn--ghost btn--icon btn--s"
+                  type="button"
+                  popovertarget="section-menu-{section.id}"
+                  aria-label="Settings for {section.title}"
+                  title="Settings"
+                  style="anchor-name: --section-menu-{section.id}"
+                >
+                  <Icon name="gear" />
+                </button>
+                <div
+                  class="menu"
+                  id="section-menu-{section.id}"
+                  popover
+                  style="position-anchor: --section-menu-{section.id}"
+                >
+                  <button
+                    class="menu__item"
+                    type="button"
+                    onclick={(event) => fromMenu(event, () => openLibrary(section))}
+                  >
+                    {file === null ? 'Choose a file…' : 'Replace file…'}
+                  </button>
+                  {#if file !== null}
+                    <button
+                      class="menu__item"
+                      type="button"
+                      onclick={(event) => fromMenu(event, () => clearFile(section))}
+                    >
+                      Remove this file
+                    </button>
                   {/if}
+                  <button
+                    class="menu__item"
+                    type="button"
+                    data-intent="danger"
+                    onclick={(event) => fromMenu(event, () => removeSection(section))}
+                  >
+                    Delete this section
+                  </button>
                 </div>
-                <div class="row__meta text-xs">{describe(section)}</div>
-                {#if file.status === 'missing'}
-                  <p class="text-xs" data-intent="danger">Not found at {file.path}</p>
+                {#if canOpen}
+                  <button
+                    class="btn btn--ghost btn--icon btn--s sections__toggle"
+                    class:sections__toggle--open={isOpen}
+                    type="button"
+                    aria-expanded={isOpen}
+                    aria-label={isOpen
+                      ? 'Close the player'
+                      : 'Open the player to play, trim and cut'}
+                    title={isOpen ? 'Close the player' : 'Play, trim and cut'}
+                    onclick={() => (openId = isOpen ? null : section.id)}
+                  >
+                    <Icon name="chevron" />
+                  </button>
                 {/if}
               </div>
-              <div class="row__actions">
-                {#if file.status !== 'missing'}
-                  <button
-                    class="btn btn--outline btn--s"
-                    type="button"
-                    onclick={() => (playingId = playingId === section.id ? null : section.id)}
-                  >
-                    {playingId === section.id ? 'Close' : 'Play'}
-                  </button>
-                  <button
-                    class="btn btn--ghost btn--s"
-                    type="button"
-                    onclick={() => openTrim(section)}
-                  >
-                    Trim
-                  </button>
-                  <button
-                    class="btn btn--ghost btn--s"
-                    type="button"
-                    onclick={() => openCuts(section)}
-                  >
-                    Cuts
-                  </button>
-                {/if}
+            </div>
+
+            {#if file === null}
+              <div class="card__body cluster">
+                <span class="text-secondary">No file yet.</span>
                 <button
-                  class="btn btn--ghost btn--s"
+                  class="btn btn--solid btn--s"
                   type="button"
-                  data-intent="danger"
-                  onclick={() => clearFile(section)}
+                  onclick={() => openLibrary(section)}
                 >
-                  Remove file
+                  Choose a file…
                 </button>
               </div>
-              {#if playingId === section.id}
-                <div class="section-playback">
-                  <SectionPlayer
-                    src={window.editor.fileUrl(file.id)}
-                    durationMs={file.durationMs}
-                    trimStartMs={section.trimStartMs}
-                    trimEndMs={section.trimEndMs}
-                    cuts={section.cuts}
-                    autoplay
-                  />
+            {:else if file.status === 'missing'}
+              <div class="card__body">
+                <p class="text-xs" data-intent="danger">Not found at {file.path}</p>
+              </div>
+            {:else if isOpen}
+              <div class="card__body">
+                <div class="row__title">{file.filename}</div>
+                <div class="row__meta text-xs">{describe(section)}</div>
+                <div class="sections__editor">
+                  <SectionEditor {section} onSaved={refresh} />
                 </div>
-              {/if}
-            </div>
-          {/if}
-        </div>
-
-        <div class="card__footer">
-          <div class="cluster">
-            <button
-              class="btn {file === null ? 'btn--solid' : 'btn--outline'} btn--s"
-              type="button"
-              onclick={() => chooseFile(section)}
-            >
-              {file === null ? 'Choose a file…' : 'Replace file…'}
-            </button>
-            <button
-              class="btn btn--ghost btn--s"
-              type="button"
-              onclick={() => openLibrary(section)}
-            >
-              From the library…
-            </button>
-            {#if messages[section.id]}
-              <span class="text-xs" data-intent="danger">{messages[section.id]}</span>
+              </div>
             {/if}
-          </div>
+            {#if messages[section.id]}
+              <div class="card__body">
+                <p class="text-xs" data-intent="danger">{messages[section.id]}</p>
+              </div>
+            {/if}
+          </section>
         </div>
-      </section>
-    {:else}
-      <div class="empty-state">
-        <div class="empty-state__title">No sections yet</div>
-        <p class="empty-state__text">
-          Break the project into the parts people will record separately: an intro, each feature, a
-          wrap-up. Add the sections first and give them files later, or start from files you already
-          have and each becomes a section.
-        </p>
-      </div>
-    {/each}
+      {:else}
+        <div class="empty-state">
+          <div class="empty-state__title">No sections yet</div>
+          <p class="empty-state__text">
+            Break the project into the parts people will record separately: an intro, each feature,
+            a wrap-up. Add the sections first and give them files later, or start from files you
+            already have and each becomes a section.
+          </p>
+        </div>
+      {/each}
+    </div>
 
     {#if messages[0]}
       <p class="text-xs" data-intent="danger">{messages[0]}</p>
@@ -461,17 +473,9 @@
 
     <div class="cluster cluster--between">
       <div class="cluster">
-        <button class="btn btn--solid" type="button" onclick={openNewSection}>Add a section</button>
-        <button
-          class="btn btn--outline"
-          type="button"
-          disabled={isReadingFiles}
-          onclick={addFromFiles}
-        >
-          {isReadingFiles ? 'Reading the files…' : 'New sections from files…'}
-        </button>
+        <button class="btn btn--solid" type="button" onclick={addSection}>Add a section</button>
         <button class="btn btn--outline" type="button" onclick={() => openLibrary(null)}>
-          New sections from the library…
+          New sections from files…
         </button>
       </div>
       <button
@@ -484,74 +488,6 @@
       </button>
     </div>
   </section>
-
-  <Dialog
-    bind:open={isEditingSection}
-    title={editingSectionId === null ? 'Add a section' : 'Edit section'}
-  >
-    <form id="section-form" class="stack" onsubmit={saveSection}>
-      <div class="field">
-        <label class="field__label" for="section-title">Title</label>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input
-          class="input"
-          id="section-title"
-          type="text"
-          bind:value={sectionTitle}
-          required
-          maxlength="255"
-          autofocus
-        />
-      </div>
-      <div class="field">
-        <label class="field__label" for="section-notes">Notes</label>
-        <textarea class="textarea" id="section-notes" rows="4" bind:value={sectionNotes}></textarea>
-        <p class="field__help">What to show, the script, anything whoever records it needs.</p>
-      </div>
-      {#if sectionError}
-        <p class="field__error">{sectionError}</p>
-      {/if}
-    </form>
-    {#snippet footer()}
-      <button class="btn btn--ghost" type="button" onclick={() => (isEditingSection = false)}>
-        Cancel
-      </button>
-      <button class="btn btn--solid" type="submit" form="section-form">Save section</button>
-    {/snippet}
-  </Dialog>
-
-  <Dialog bind:open={isEditingProject} title="Rename project">
-    <form id="project-form" class="stack" onsubmit={saveProject}>
-      <div class="field">
-        <label class="field__label" for="edit-project-title">Title</label>
-        <input
-          class="input"
-          id="edit-project-title"
-          type="text"
-          bind:value={projectTitle}
-          required
-          maxlength="255"
-        />
-      </div>
-      <div class="field">
-        <label class="field__label" for="edit-project-description">Description</label>
-        <textarea
-          class="textarea"
-          id="edit-project-description"
-          rows="3"
-          bind:value={projectDescription}></textarea>
-      </div>
-      {#if projectError}
-        <p class="field__error">{projectError}</p>
-      {/if}
-    </form>
-    {#snippet footer()}
-      <button class="btn btn--ghost" type="button" onclick={() => (isEditingProject = false)}>
-        Cancel
-      </button>
-      <button class="btn btn--solid" type="submit" form="project-form">Save</button>
-    {/snippet}
-  </Dialog>
 
   <Dialog
     bind:open={isConfirmingDelete}
@@ -575,18 +511,114 @@
     currentFileId={pickingFor?.file?.id ?? null}
     onPick={pickFromLibrary}
   />
-
-  <TrimDialog bind:open={isTrimming} section={trimming} onSaved={refresh} />
-  <CutsDialog bind:open={isCutting} section={cutting} onSaved={refresh} />
 {/if}
 
 <style>
-  .notes {
-    white-space: pre-line;
+  .sections {
+    display: grid;
+    gap: 16px;
   }
 
-  .section-playback {
-    flex-basis: 100%;
-    margin-top: 8px;
+  /* Where a dragged section would land: a line in the gap above (or below the last). */
+  .sections__slot {
+    position: relative;
+  }
+
+  .sections__slot--drop-before::before,
+  .sections__slot--drop-after::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+
+  .sections__slot--drop-before::before {
+    top: -10px;
+  }
+
+  .sections__slot--drop-after::after {
+    bottom: -10px;
+  }
+
+  .sections__card--dragging {
+    opacity: 0.4;
+  }
+
+  .sections__header {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    padding-left: 6px;
+  }
+
+  .sections__handle {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 28px;
+    flex: none;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--text-secondary);
+    font-size: 16px;
+    cursor: grab;
+  }
+
+  .sections__handle:hover {
+    background: var(--surface-sunken);
+    color: var(--text);
+  }
+
+  .sections__handle:active {
+    cursor: grabbing;
+  }
+
+  .sections__handle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .sections__title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .sections__number {
+    flex: none;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sections__length {
+    flex: none;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sections__controls {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+
+  .sections__toggle :global(.icon) {
+    transition: transform 0.15s;
+  }
+
+  .sections__toggle--open :global(.icon) {
+    transform: rotate(180deg);
+  }
+
+  .sections__editor {
+    margin-top: 12px;
   }
 </style>

@@ -8,6 +8,7 @@ import { Projects } from './projects/projects'
 import { Sections } from './projects/sections'
 import { findBinary } from './media/binaries'
 import { ffprobe } from './media/probe'
+import { computePeaks, WaveformCache } from './media/waveform'
 import { mediaTargetFromUrl, serveVideo } from './media/serve'
 import { Exports } from './export/exports'
 import { ExportFailed, ffmpegEncoder } from './export/ffmpeg'
@@ -30,6 +31,20 @@ const bundledBinDirectory = app.isPackaged
   ? join(process.resourcesPath, 'bin')
   : join(app.getAppPath(), 'bin')
 
+/**
+ * Set by automated walkthroughs (`EDITOR_TEST=1`): the window opens behind
+ * whatever the person is using instead of taking focus, and keeps drawing,
+ * running timers and playing video while covered, which Chromium otherwise
+ * pauses for hidden windows (animation frames stop, so drags never finish).
+ */
+const isTestRun = process.env.EDITOR_TEST === '1'
+
+if (isTestRun) {
+  app.commandLine.appendSwitch('disable-renderer-backgrounding')
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+  app.commandLine.appendSwitch('disable-background-timer-throttling')
+}
+
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
     width: 1200,
@@ -42,11 +57,12 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: !isTestRun
     }
   })
 
-  mainWindow.on('ready-to-show', () => mainWindow.show())
+  mainWindow.on('ready-to-show', () => (isTestRun ? mainWindow.showInactive() : mainWindow.show()))
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
@@ -91,6 +107,9 @@ app.whenReady().then(() => {
   const library = new Library(database, probe)
   const projects = new Projects(database, library)
   const cache = new MezzanineCache(join(userData, 'mezzanines'))
+  const waveforms = new WaveformCache(join(userData, 'waveforms'), (path) =>
+    ffmpegPath ? computePeaks(ffmpegPath, path) : Promise.resolve(null)
+  )
   const exports = new Exports(
     database,
     projects,
@@ -118,6 +137,7 @@ app.whenReady().then(() => {
     .failInterrupted()
     .catch((error) => console.error('Clearing interrupted exports failed:', error))
   cache.prune(EXPORT_SETTINGS.mezzanineTtlDays).catch(() => {})
+  waveforms.prune(EXPORT_SETTINGS.mezzanineTtlDays).catch(() => {})
   app.on('before-quit', () => exports.abortAll())
 
   protocol.handle('media', (request) => {
@@ -134,7 +154,13 @@ app.whenReady().then(() => {
       : new Response('Not found', { status: 404 })
   })
 
-  registerIpc({ library, projects, sections: new Sections(database, library), exports })
+  registerIpc({
+    library,
+    projects,
+    sections: new Sections(database, library),
+    exports,
+    waveforms
+  })
   createWindow()
 
   app.on('activate', () => {

@@ -21,7 +21,8 @@ const editor: EditorApi = {
   library: {
     list: () => call('library:list'),
     add: () => call('library:add'),
-    remove: (id) => call('library:remove', id)
+    remove: (id) => call('library:remove', id),
+    waveform: (id) => call('library:waveform', id)
   },
   projects: {
     list: () => call('projects:list'),
@@ -52,7 +53,7 @@ const editor: EditorApi = {
   sections: {
     add: (projectId, title, notes) => call('sections:add', projectId, title, notes),
     update: (id, title, notes) => call('sections:update', id, title, notes),
-    move: (id, direction) => call('sections:move', id, direction),
+    moveTo: (id, index) => call('sections:move-to', id, index),
     remove: (id) => call('sections:remove', id),
     chooseFile: (id) => call('sections:choose-file', id),
     useFile: (id, libraryFileId) => call('sections:use-file', id, libraryFileId),

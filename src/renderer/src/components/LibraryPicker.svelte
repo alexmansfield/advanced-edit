@@ -1,7 +1,7 @@
 <!--
   Pick from the library: one file for a section (`currentFileId` set, radio
-  buttons), or several that each become a new section (checkboxes). Files can
-  also be added to the library from here.
+  buttons), or several that each become a new section (checkboxes). New files
+  are added to the library from here too, and come back already picked.
 -->
 <script lang="ts">
   import type { LibraryFile } from '../../../shared/api'
@@ -55,6 +55,14 @@
           ? `Not videos this app can read: ${result.refused.join(', ')}`
           : null
       await refresh()
+
+      if (result.added.length > 0) {
+        if (isForSection) {
+          pickedOne = result.added[0].id
+        } else {
+          picked = [...new Set([...picked, ...result.added.map((file) => file.id)])]
+        }
+      }
     } finally {
       isAdding = false
     }
@@ -100,7 +108,7 @@
         disabled={isAdding}
         onclick={addToLibrary}
       >
-        {isAdding ? 'Reading the files…' : 'Add files from this Mac…'}
+        {isAdding ? 'Reading the files…' : isForSection ? 'Add a new file…' : 'Add new files…'}
       </button>
     </div>
 
@@ -112,7 +120,7 @@
       <p class="text-secondary">
         {search.trim() !== ''
           ? 'No files match.'
-          : 'The library is empty. Add files from this Mac to start it.'}
+          : 'The library is empty. Add a new file to start it.'}
       </p>
     {:else}
       <div class="row-list library__list">

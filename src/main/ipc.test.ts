@@ -8,6 +8,7 @@ import { registerIpc, suggestedFilename } from './ipc'
 import { Library } from './library/library'
 import { Projects } from './projects/projects'
 import { Sections } from './projects/sections'
+import { WaveformCache } from './media/waveform'
 import { fakeProbe, standInFile, temporaryDirectory } from './test-support'
 
 type Handler = (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
@@ -54,7 +55,13 @@ describe('IPC', () => {
       async () => null,
       EXPORT_SETTINGS
     )
-    registerIpc({ library, projects, sections: new Sections(database, library), exports })
+    registerIpc({
+      library,
+      projects,
+      sections: new Sections(database, library),
+      exports,
+      waveforms: new WaveformCache(temporaryDirectory(), async () => Uint8Array.from([9]))
+    })
   })
 
   describe('adding files through the open panel', () => {
@@ -78,6 +85,24 @@ describe('IPC', () => {
         { id: 1 },
         expect.objectContaining({ properties: ['openFile', 'multiSelections'] })
       )
+    })
+  })
+
+  describe('sound waves', () => {
+    it("gives a library file's peaks", async () => {
+      const [added] = (await library.add([file])).added
+
+      await expect(invoke('library:waveform', added.id)).resolves.toEqual({
+        ok: true,
+        value: { bucketsPerSecond: 200, peaks: Uint8Array.from([9]) }
+      })
+    })
+
+    it('says so when the file is not in the library', async () => {
+      await expect(invoke('library:waveform', 99)).resolves.toEqual({
+        ok: false,
+        error: 'That file is no longer in the library.'
+      })
     })
   })
 

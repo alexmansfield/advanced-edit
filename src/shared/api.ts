@@ -38,6 +38,14 @@ export interface AddFilesResult {
   refused: string[]
 }
 
+/** The loudness of a file's sound over time, for drawing its sound wave. */
+export interface Waveform {
+  /** How many peaks cover one second. */
+  bucketsPerSecond: number
+  /** The loudest moment of each bucket, 0–255, from the file's start. */
+  peaks: Uint8Array
+}
+
 /** A project as the Projects list shows it. */
 export interface ProjectSummary {
   id: number
@@ -165,6 +173,8 @@ export interface EditorApi {
     list(): Promise<LibraryFile[]>
     add(): Promise<AddFilesResult>
     remove(id: number): Promise<void>
+    /** The file's sound wave, or null when it has no sound. Read once, then kept. */
+    waveform(id: number): Promise<Waveform | null>
   }
   projects: {
     list(): Promise<ProjectSummary[]>
@@ -194,8 +204,8 @@ export interface EditorApi {
   sections: {
     add(projectId: number, title: string, notes: string | null): Promise<number>
     update(id: number, title: string, notes: string | null): Promise<void>
-    /** -1 moves it earlier, 1 later. */
-    move(id: number, direction: -1 | 1): Promise<void>
+    /** Put the section at `index` (0 for first), the others keeping their order. */
+    moveTo(id: number, index: number): Promise<void>
     remove(id: number): Promise<void>
     /** Open the Mac's file panel for one video and use it for the section. */
     chooseFile(id: number): Promise<ChooseFileResult>

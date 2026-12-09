@@ -1,9 +1,16 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
-import type { AddFilesResult, ChooseFileResult, IpcReply, NewSectionsResult } from '../shared/api'
+import type {
+  AddFilesResult,
+  ChooseFileResult,
+  IpcReply,
+  NewSectionsResult,
+  Waveform
+} from '../shared/api'
 import { UserError } from './errors'
 import type { Exports } from './export/exports'
 import type { Library } from './library/library'
+import { BUCKETS_PER_SECOND, type WaveformCache } from './media/waveform'
 import type { Projects } from './projects/projects'
 import type { Sections } from './projects/sections'
 
@@ -14,6 +21,7 @@ export interface Services {
   projects: Projects
   sections: Sections
   exports: Exports
+  waveforms: WaveformCache
 }
 
 /**
@@ -21,7 +29,7 @@ export interface Services {
  * service; the rules live in the services, where tests can reach them.
  * Arguments come from the page, so ids are coerced to numbers here.
  */
-export function registerIpc({ library, projects, sections, exports }: Services): void {
+export function registerIpc({ library, projects, sections, exports, waveforms }: Services): void {
   handle('library:list', () => library.list())
   handle('library:add', async (event): Promise<AddFilesResult> => {
     const paths = await chooseVideos(event, { title: 'Add files to the library', multiple: true })
@@ -31,6 +39,21 @@ export function registerIpc({ library, projects, sections, exports }: Services):
       : { cancelled: false, ...(await library.add(paths)) }
   })
   handle('library:remove', (_event, id) => library.remove(Number(id)))
+  handle('library:waveform', async (_event, id): Promise<Waveform | null> => {
+    const file = library.get(Number(id))
+
+    if (!file) {
+      throw new UserError('That file is no longer in the library.')
+    }
+
+    if (!file.hasAudio || file.status === 'missing') {
+      return null
+    }
+
+    const peaks = await waveforms.get(file.path, library.fingerprintOf(file.id))
+
+    return peaks ? { bucketsPerSecond: BUCKETS_PER_SECOND, peaks } : null
+  })
 
   handle('projects:list', () => projects.list())
   handle('projects:create', (_event, title, description) => projects.create(title, description))
@@ -82,9 +105,7 @@ export function registerIpc({ library, projects, sections, exports }: Services):
     sections.add(Number(projectId), title, notes)
   )
   handle('sections:update', (_event, id, title, notes) => sections.update(Number(id), title, notes))
-  handle('sections:move', (_event, id, direction) =>
-    sections.move(Number(id), direction === -1 ? -1 : 1)
-  )
+  handle('sections:move-to', (_event, id, index) => sections.moveTo(Number(id), Number(index)))
   handle('sections:remove', (_event, id) => sections.remove(Number(id)))
   handle('sections:use-file', (_event, id, libraryFileId) =>
     sections.useFile(Number(id), Number(libraryFileId))

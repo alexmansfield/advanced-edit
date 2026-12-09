@@ -50,15 +50,29 @@ describe('Sections', () => {
     expect(() => sections.add(projectId, '   ')).toThrow('Give it a title.')
   })
 
-  it('moves a section past its neighbour and stops at either end', () => {
+  it('moves a section to any place, the others keeping their order', () => {
     const intro = sections.add(projectId, 'Intro')
     sections.add(projectId, 'Menus')
+    sections.add(projectId, 'Reports')
     const wrapUp = sections.add(projectId, 'Wrap-up')
 
-    sections.move(wrapUp, -1)
-    sections.move(intro, -1)
+    sections.moveTo(wrapUp, 1)
+    expect(titles()).toEqual(['Intro', 'Wrap-up', 'Menus', 'Reports'])
 
-    expect(titles()).toEqual(['Intro', 'Wrap-up', 'Menus'])
+    sections.moveTo(intro, 2)
+    expect(titles()).toEqual(['Wrap-up', 'Menus', 'Intro', 'Reports'])
+  })
+
+  it('puts a section moved past either end at that end', () => {
+    const intro = sections.add(projectId, 'Intro')
+    const menus = sections.add(projectId, 'Menus')
+
+    sections.moveTo(intro, 99)
+    expect(titles()).toEqual(['Menus', 'Intro'])
+
+    sections.moveTo(intro, -1)
+    sections.moveTo(menus, -1)
+    expect(titles()).toEqual(['Menus', 'Intro'])
   })
 
   it('makes one section per library file, in file-name order, titled after the file', async () => {

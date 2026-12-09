@@ -1,14 +1,10 @@
 import { parse } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { keptDuration, type Range } from '../../shared/cuts'
+import { SHORTEST_CUT_MS, SHORTEST_TRIM_MS } from '../../shared/timeline'
 import { transaction } from '../database'
 import { optionalText, requireTitle, UserError } from '../errors'
 import type { Library } from '../library/library'
-
-/** A trimmed or cut section must be at least this long to be worth keeping. */
-const SHORTEST_TRIM_MS = 500
-/** A shorter cut is almost certainly a slip of the mouse. */
-const SHORTEST_CUT_MS = 100
 
 interface SectionRow {
   id: number
@@ -95,27 +91,26 @@ export class Sections {
   }
 
   /**
-   * Swap the section with its neighbour: -1 moves it earlier, 1 later. At
-   * either end there is nothing to swap with and nothing changes.
+   * Put the section at `index` (0 for first) in its project, the others
+   * keeping their order around it. An index past either end puts it there.
    */
-  move(id: number, direction: -1 | 1): void {
+  moveTo(id: number, index: number): void {
+    if (!Number.isFinite(index)) {
+      throw new Error(`Not a place in the project: ${index}`)
+    }
+
     transaction(this.database, () => {
       const section = this.row(id)
-      const neighbour = this.database
-        .prepare(
-          direction < 0
-            ? 'select id, position from sections where project_id = ? and position < ? order by position desc limit 1'
-            : 'select id, position from sections where project_id = ? and position > ? order by position asc limit 1'
-        )
-        .get(section.project_id, section.position) as { id: number; position: number } | undefined
-
-      if (!neighbour) {
-        return
-      }
-
+      const others = (
+        this.database
+          .prepare('select id from sections where project_id = ? and id != ? order by position')
+          .all(section.project_id, id) as { id: number }[]
+      ).map((row) => row.id)
+      const place = Math.min(Math.max(Math.round(index), 0), others.length)
+      const order = [...others.slice(0, place), id, ...others.slice(place)]
       const setPosition = this.database.prepare('update sections set position = ? where id = ?')
-      setPosition.run(neighbour.position, section.id)
-      setPosition.run(section.position, neighbour.id)
+
+      order.forEach((sectionId, at) => setPosition.run(at + 1, sectionId))
       this.touchProject(section.project_id)
     })
   }
