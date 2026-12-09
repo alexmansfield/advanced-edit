@@ -1,47 +1,49 @@
+<!-- The app shell: the top bar and whichever screen is showing. -->
 <script lang="ts">
   import Library from './screens/Library.svelte'
+  import ProjectEditor from './screens/ProjectEditor.svelte'
+  import Projects from './screens/Projects.svelte'
 
-  type Screen = 'projects' | 'library'
+  type Screen = { name: 'projects' } | { name: 'project'; id: number } | { name: 'library' }
 
-  let screen: Screen = $state('projects')
+  let screen: Screen = $state({ name: 'projects' })
+
+  function go(next: Screen): void {
+    screen = next
+    window.scrollTo(0, 0)
+  }
 </script>
 
-<nav class="topbar">
-  <button class:is-current={screen === 'projects'} onclick={() => (screen = 'projects')}>
-    Projects
-  </button>
-  <button class:is-current={screen === 'library'} onclick={() => (screen = 'library')}>
-    Library
-  </button>
-</nav>
+<header class="app__bar">
+  <span class="app__brand">Advanced Evaluations Video Editor</span>
+  <nav class="app__nav" aria-label="Main">
+    <a
+      class="app__link"
+      href="#projects"
+      aria-current={screen.name !== 'library' ? 'page' : undefined}
+      onclick={(event) => (event.preventDefault(), go({ name: 'projects' }))}
+    >
+      Projects
+    </a>
+    <a
+      class="app__link"
+      href="#library"
+      aria-current={screen.name === 'library' ? 'page' : undefined}
+      onclick={(event) => (event.preventDefault(), go({ name: 'library' }))}
+    >
+      Library
+    </a>
+  </nav>
+</header>
 
-<main class="screen">
-  {#if screen === 'projects'}
-    <h1>Projects</h1>
+<main class="app__main">
+  {#if screen.name === 'projects'}
+    <Projects onOpen={(id) => go({ name: 'project', id })} />
+  {:else if screen.name === 'project'}
+    {#key screen.id}
+      <ProjectEditor projectId={screen.id} onBack={() => go({ name: 'projects' })} />
+    {/key}
   {:else}
     <Library />
   {/if}
 </main>
-
-<style>
-  .topbar {
-    display: flex;
-    gap: 16px;
-    padding: 12px 24px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .is-current {
-    font-weight: 600;
-  }
-
-  .screen {
-    padding: 24px;
-  }
-
-  h1 {
-    font-size: 20px;
-    font-weight: 600;
-  }
-</style>

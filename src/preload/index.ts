@@ -1,15 +1,45 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { EditorApi } from '../shared/api'
+import type { EditorApi, IpcReply } from '../shared/api'
 
 /**
  * Exposes `window.editor` to the page and nothing else. The window is
  * sandboxed, so this file may import only from 'electron'.
  */
+async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
+  const reply: IpcReply<T> = await ipcRenderer.invoke(channel, ...args)
+
+  if (!reply.ok) {
+    throw new Error(reply.error)
+  }
+
+  return reply.value
+}
+
 const editor: EditorApi = {
   library: {
-    list: () => ipcRenderer.invoke('library:list'),
-    add: () => ipcRenderer.invoke('library:add'),
-    remove: (id) => ipcRenderer.invoke('library:remove', id)
+    list: () => call('library:list'),
+    add: () => call('library:add'),
+    remove: (id) => call('library:remove', id)
+  },
+  projects: {
+    list: () => call('projects:list'),
+    create: (title, description) => call('projects:create', title, description),
+    get: (id) => call('projects:get', id),
+    update: (id, title, description) => call('projects:update', id, title, description),
+    delete: (id) => call('projects:delete', id)
+  },
+  sections: {
+    add: (projectId, title, notes) => call('sections:add', projectId, title, notes),
+    update: (id, title, notes) => call('sections:update', id, title, notes),
+    move: (id, direction) => call('sections:move', id, direction),
+    remove: (id) => call('sections:remove', id),
+    chooseFile: (id) => call('sections:choose-file', id),
+    useFile: (id, libraryFileId) => call('sections:use-file', id, libraryFileId),
+    clearFile: (id) => call('sections:clear-file', id),
+    trim: (id, startMs, endMs) => call('sections:trim', id, startMs, endMs),
+    addFromFiles: (projectId) => call('sections:add-from-files', projectId),
+    addFromLibrary: (projectId, libraryFileIds) =>
+      call('sections:add-from-library', projectId, libraryFileIds)
   },
   fileUrl: (id) => `media://file/${id}`
 }

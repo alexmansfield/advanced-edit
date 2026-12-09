@@ -90,7 +90,8 @@ describe('Library', () => {
     const library = new Library(openDatabase(':memory:'), fakeProbe({ [file]: 3 }))
     const [entry] = (await library.add([file])).added
 
-    expect(library.remove(entry.id)).toEqual({ removed: true })
+    library.remove(entry.id)
+
     expect(library.list()).toEqual([])
     expect(library.pathOf(entry.id)).toBeNull()
   })
@@ -102,10 +103,9 @@ describe('Library', () => {
     const [entry] = (await library.add([file])).added
     addSectionUsing(database, entry.id)
 
-    expect(library.remove(entry.id)).toEqual({
-      removed: false,
-      reason: 'Menus take 2.mov is used in a section. Replace it there first.'
-    })
+    expect(() => library.remove(entry.id)).toThrow(
+      'Menus take 2.mov is used in a section. Replace it there first.'
+    )
     expect(library.list()[0].usedIn).toEqual([
       { projectId: 1, projectTitle: 'Product tour', sectionTitle: 'Menus' }
     ])

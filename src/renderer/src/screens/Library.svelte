@@ -35,11 +35,15 @@
       return
     }
 
-    const result = await window.editor.library.remove(file.id)
-    message = result.removed ? null : result.reason
+    try {
+      await window.editor.library.remove(file.id)
+      message = null
 
-    if (playingId === file.id) {
-      playingId = null
+      if (playingId === file.id) {
+        playingId = null
+      }
+    } catch (failure) {
+      message = (failure as Error).message
     }
 
     await refresh()

@@ -87,6 +87,28 @@ export function openDatabase(location: string): DatabaseSync {
   return database
 }
 
+/**
+ * Run `work` in a transaction: all of its writes land, or none do. Nested
+ * calls join the outer transaction.
+ */
+export function transaction<T>(database: DatabaseSync, work: () => T): T {
+  if (database.isTransaction) {
+    return work()
+  }
+
+  database.exec('begin')
+
+  try {
+    const result = work()
+    database.exec('commit')
+
+    return result
+  } catch (error) {
+    database.exec('rollback')
+    throw error
+  }
+}
+
 function migrate(database: DatabaseSync): void {
   const { user_version: current } = database.prepare('pragma user_version').get() as {
     user_version: number

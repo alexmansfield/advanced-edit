@@ -1,27 +1,121 @@
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
-import type { AddFilesResult } from '../shared/api'
+import type { AddFilesResult, ChooseFileResult, IpcReply, NewSectionsResult } from '../shared/api'
+import { UserError } from './errors'
 import type { Library } from './library/library'
+import type { Projects } from './projects/projects'
+import type { Sections } from './projects/sections'
 
 const VIDEO_EXTENSIONS = ['mov', 'mp4', 'm4v']
+
+export interface Services {
+  library: Library
+  projects: Projects
+  sections: Sections
+}
 
 /**
  * The handlers behind `window.editor`. Each one is a thin call into a
  * service; the rules live in the services, where tests can reach them.
+ * Arguments come from the page, so ids are coerced to numbers here.
  */
-export function registerIpc(library: Library): void {
-  ipcMain.handle('library:list', () => library.list())
+export function registerIpc({ library, projects, sections }: Services): void {
+  handle('library:list', () => library.list())
+  handle('library:add', async (event): Promise<AddFilesResult> => {
+    const paths = await chooseVideos(event, { title: 'Add files to the library', multiple: true })
 
-  ipcMain.handle('library:add', async (event): Promise<AddFilesResult> => {
-    const paths = await chooseVideos(event, 'Add files to the library')
+    return paths.length === 0
+      ? { cancelled: true, added: [], refused: [] }
+      : { cancelled: false, ...(await library.add(paths)) }
+  })
+  handle('library:remove', (_event, id) => library.remove(Number(id)))
 
-    if (paths.length === 0) {
-      return { cancelled: true, added: [], refused: [] }
+  handle('projects:list', () => projects.list())
+  handle('projects:create', (_event, title, description) => projects.create(title, description))
+  handle('projects:get', (_event, id) => projects.get(Number(id)))
+  handle('projects:update', (_event, id, title, description) =>
+    projects.update(Number(id), title, description)
+  )
+  handle('projects:delete', (_event, id) => projects.delete(Number(id)))
+
+  handle('sections:add', (_event, projectId, title, notes) =>
+    sections.add(Number(projectId), title, notes)
+  )
+  handle('sections:update', (_event, id, title, notes) => sections.update(Number(id), title, notes))
+  handle('sections:move', (_event, id, direction) =>
+    sections.move(Number(id), direction === -1 ? -1 : 1)
+  )
+  handle('sections:remove', (_event, id) => sections.remove(Number(id)))
+  handle('sections:use-file', (_event, id, libraryFileId) =>
+    sections.useFile(Number(id), Number(libraryFileId))
+  )
+  handle('sections:clear-file', (_event, id) => sections.clearFile(Number(id)))
+  handle('sections:trim', (_event, id, startMs, endMs) =>
+    sections.trim(Number(id), optionalNumber(startMs), optionalNumber(endMs))
+  )
+  handle('sections:add-from-library', (_event, projectId, libraryFileIds) =>
+    sections.addFromLibrary(
+      Number(projectId),
+      Array.isArray(libraryFileIds) ? libraryFileIds.map(Number) : []
+    )
+  )
+
+  handle('sections:choose-file', async (event, id): Promise<ChooseFileResult> => {
+    const [path] = await chooseVideos(event, { title: 'Choose the file for this section' })
+
+    if (!path) {
+      return { cancelled: true, refused: null }
     }
 
-    return { cancelled: false, ...(await library.add(paths)) }
+    const { added, refused } = await library.add([path])
+
+    if (added.length === 0) {
+      return { cancelled: false, refused: refused[0] ?? null }
+    }
+
+    sections.useFile(Number(id), added[0].id)
+
+    return { cancelled: false, refused: null }
   })
 
-  ipcMain.handle('library:remove', (_event, id: unknown) => library.remove(Number(id)))
+  handle('sections:add-from-files', async (event, projectId): Promise<NewSectionsResult> => {
+    const paths = await chooseVideos(event, { title: 'New sections from files', multiple: true })
+
+    if (paths.length === 0) {
+      return { cancelled: true, added: 0, refused: [] }
+    }
+
+    const { added, refused } = await library.add(paths)
+    const count = sections.addFromLibrary(
+      Number(projectId),
+      added.map((file) => file.id)
+    )
+
+    return { cancelled: false, added: count, refused }
+  })
+}
+
+/**
+ * Register a handler that always replies with an `IpcReply`. A UserError
+ * becomes `{ ok: false }` with its message; anything else is a bug, so it is
+ * logged and the page gets a generic message.
+ */
+function handle(
+  channel: string,
+  work: (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
+): void {
+  ipcMain.handle(channel, async (event, ...args): Promise<IpcReply<unknown>> => {
+    try {
+      return { ok: true, value: await work(event, ...args) }
+    } catch (error) {
+      if (error instanceof UserError) {
+        return { ok: false, error: error.message }
+      }
+
+      console.error(`IPC ${channel} failed:`, error)
+
+      return { ok: false, error: 'Something went wrong. Try again, or restart the app.' }
+    }
+  })
 }
 
 /**
@@ -29,12 +123,15 @@ export function registerIpc(library: Library): void {
  * asked. Resolves to an empty list when the panel is cancelled. The async
  * form keeps the app responsive while the panel is open.
  */
-async function chooseVideos(event: IpcMainInvokeEvent, title: string): Promise<string[]> {
+async function chooseVideos(
+  event: IpcMainInvokeEvent,
+  { title, multiple = false }: { title: string; multiple?: boolean }
+): Promise<string[]> {
   const window = BrowserWindow.fromWebContents(event.sender)
   const options: Electron.OpenDialogOptions = {
     title,
-    buttonLabel: 'Add',
-    properties: ['openFile', 'multiSelections'],
+    buttonLabel: multiple ? 'Add' : 'Choose',
+    properties: multiple ? ['openFile', 'multiSelections'] : ['openFile'],
     filters: [{ name: 'Video files', extensions: VIDEO_EXTENSIONS }]
   }
 
@@ -43,4 +140,8 @@ async function chooseVideos(event: IpcMainInvokeEvent, title: string): Promise<s
     : await dialog.showOpenDialog(options)
 
   return result.canceled ? [] : result.filePaths
+}
+
+function optionalNumber(value: unknown): number | null {
+  return value === null || value === undefined || value === '' ? null : Number(value)
 }

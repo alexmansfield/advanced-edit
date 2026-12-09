@@ -4,6 +4,8 @@ import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { openDatabase } from './database'
 import { registerIpc } from './ipc'
 import { Library } from './library/library'
+import { Projects } from './projects/projects'
+import { Sections } from './projects/sections'
 import { findBinary } from './media/binaries'
 import { ffprobe } from './media/probe'
 import { libraryFileIdFromUrl, serveVideo } from './media/serve'
@@ -28,6 +30,8 @@ function createWindow(): void {
   const mainWindow = new BrowserWindow({
     width: 1200,
     height: 800,
+    minWidth: 900,
+    minHeight: 640,
     show: false,
     title: 'Advanced Evaluations Video Editor',
     webPreferences: {
@@ -85,7 +89,11 @@ app.whenReady().then(() => {
       : new Response('Not found', { status: 404 })
   })
 
-  registerIpc(library)
+  registerIpc({
+    library,
+    projects: new Projects(database, library),
+    sections: new Sections(database, library)
+  })
   createWindow()
 
   app.on('activate', () => {

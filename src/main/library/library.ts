@@ -1,7 +1,9 @@
 import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import type { FileStatus, LibraryFile, RemoveFileResult, SectionUse } from '../../shared/api'
+import type { FileStatus, LibraryFile, SectionUse } from '../../shared/api'
+import { transaction } from '../database'
+import { UserError } from '../errors'
 import type { Probe, ProbeFile } from '../media/probe'
 
 interface LibraryFileRow {
@@ -82,29 +84,34 @@ export class Library {
   /**
    * Take a file out of the library. One still used by a section stays, since
    * removing it would quietly empty that section. The file stays on disk.
+   *
+   * @throws UserError when a section uses it
    */
-  remove(id: number): RemoveFileResult {
+  remove(id: number): void {
     const row = this.rowById(id)
 
     if (!row) {
-      return { removed: true }
+      return
     }
 
     const uses = this.usesOf(id).length
 
     if (uses > 0) {
-      return {
-        removed: false,
-        reason:
-          uses === 1
-            ? `${row.filename} is used in a section. Replace it there first.`
-            : `${row.filename} is used in ${uses} sections. Replace it there first.`
-      }
+      throw new UserError(
+        uses === 1
+          ? `${row.filename} is used in a section. Replace it there first.`
+          : `${row.filename} is used in ${uses} sections. Replace it there first.`
+      )
     }
 
     this.database.prepare('delete from library_files where id = ?').run(id)
+  }
 
-    return { removed: true }
+  /** The file with this id, or null if it isn't in the library. */
+  get(id: number): LibraryFile | null {
+    const row = this.rowById(id)
+
+    return row ? this.present(row) : null
   }
 
   /** Where the file with this id is on disk, or null if it isn't in the library. */
@@ -188,9 +195,7 @@ export class Library {
 
   /** Store what was just read from the file, and drop trims that no longer fit inside it. */
   private refit(id: number, facts: Facts): number {
-    this.database.exec('begin')
-
-    try {
+    transaction(this.database, () => {
       this.database
         .prepare(
           `update library_files
@@ -206,12 +211,7 @@ export class Library {
            where library_file_id = ? and (trim_end_ms > ? or trim_start_ms >= ?)`
         )
         .run(id, facts.probe.durationMs, facts.probe.durationMs)
-
-      this.database.exec('commit')
-    } catch (error) {
-      this.database.exec('rollback')
-      throw error
-    }
+    })
 
     return id
   }
