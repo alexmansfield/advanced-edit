@@ -1,6 +1,8 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { existsSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDatabase } from '../main/database'
@@ -23,6 +25,7 @@ describe('MCP server', () => {
   let projectId: number
   let introId: number
   let menusId: number
+  let exports: Exports
 
   beforeEach(async () => {
     database = openDatabase(':memory:')
@@ -33,27 +36,32 @@ describe('MCP server', () => {
     const { added } = await library.add([intro, menus])
     projects = new Projects(database, library)
     sections = new Sections(database, library)
-    const refuse = (): Promise<never> => Promise.reject(new Error('not used'))
+    // Stands in for ffmpeg: each step just writes its output file.
+    const write = async (output: string): Promise<void> => writeFileSync(output, 'video')
     beforeChange = vi.fn<() => void>()
 
     projectId = projects.create('Product tour', null)
     introId = sections.add(projectId, 'Intro', null, added[0].id)
     menusId = sections.add(projectId, 'Menus', null, added[1].id)
+    exports = new Exports(
+      database,
+      projects,
+      library,
+      {
+        normalize: (_part, output) => write(output),
+        concat: (_pieces, output) => write(output)
+      },
+      new MezzanineCache(temporaryDirectory()),
+      async () => null,
+      EXPORT_SETTINGS
+    )
 
     const server = createEditorServer({
       database,
       library,
       projects,
       sections,
-      exports: new Exports(
-        database,
-        projects,
-        library,
-        { normalize: refuse, concat: refuse },
-        new MezzanineCache(temporaryDirectory()),
-        async () => null,
-        EXPORT_SETTINGS
-      ),
+      exports,
       ffmpegPath: null,
       transcripts: new TranscriptCache(temporaryDirectory(), 'model', async () => ({
         model: 'model',
@@ -170,6 +178,47 @@ describe('MCP server', () => {
       fit: 'bars'
     })
     expect([project.frame, project.fit]).toEqual(['16:9', 'bars'])
+  })
+
+  it('removes a section, keeping its file in the library', async () => {
+    expect(await value('remove_section', { section_id: introId })).toEqual({ removed: 'Intro' })
+
+    const project = await value('get_project', { project_id: projectId })
+    expect(project.sections.map((entry: { title: string }) => entry.title)).toEqual(['Menus'])
+    expect(project.sections[0].position).toBe(0)
+    expect(
+      (await value('list_library')).map((file: { filename: string }) => file.filename)
+    ).toEqual(expect.arrayContaining(['Intro.mov', 'Menus.mov']))
+    expect(beforeChange).toHaveBeenCalled()
+  })
+
+  it('exports in the background and reports the finished file', async () => {
+    const target = join(temporaryDirectory(), 'Product tour.mp4')
+
+    expect(await value('start_export', { project_id: projectId, path: target })).toMatchObject({
+      path: target
+    })
+    await exports.idle()
+
+    const status = await value('get_export_status', { project_id: projectId })
+    expect(status).toMatchObject({ blocker: null, failure: null, isOutOfDate: false })
+    expect(status.latest).toMatchObject({ path: target })
+    expect(existsSync(target)).toBe(true)
+  })
+
+  it('refuses to export a project whose sections are all cut out', async () => {
+    // The editor won't cut a whole section, but a database written another way can hold one.
+    const cutAll = database.prepare(
+      'insert into section_cuts (section_id, start_ms, end_ms, label) values (?, 0, ?, ?)'
+    )
+    cutAll.run(introId, 10_000, 'All of it')
+    cutAll.run(menusId, 20_000, 'All of it')
+    const target = join(temporaryDirectory(), 'Nothing.mp4')
+    const result = await call('start_export', { project_id: projectId, path: target })
+
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('Every section is cut out completely')
+    expect(existsSync(target)).toBe(false)
   })
 
   it('says plainly when a tool needs ffmpeg that is not installed', async () => {
