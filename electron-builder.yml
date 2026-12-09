@@ -11,19 +11,24 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!{scripts/*,install.sh,LICENSE,THIRD_PARTY_NOTICES.md}'
 asarUnpack:
   - resources/**
 mac:
+  # Zip only: curl adds no quarantine flag, so the installer's copy opens
+  # without a Gatekeeper warning. A dmg downloaded in a browser would be
+  # quarantined and, being unsigned, refused as "damaged".
   target:
-    - target: dmg
-      arch: arm64
     - target: zip
       arch: arm64
+  artifactName: ${name}-${version}-arm64.${ext}
   category: public.app-category.video
+  # Ad-hoc signed ("-"): Apple Silicon only runs signed code, and without
+  # this electron-builder signs with any Developer ID it finds on the Mac.
+  identity: '-'
+  hardenedRuntime: false
   entitlementsInherit: build/entitlements.mac.plist
   notarize: false
-dmg:
-  artifactName: ${name}-${version}.${ext}
 npmRebuild: false
 extraResources:
   - from: bin
@@ -31,3 +36,9 @@ extraResources:
     filter:
       - ffmpeg
       - ffprobe
+      - whisper-cli
+  - from: .
+    to: .
+    filter:
+      - LICENSE
+      - THIRD_PARTY_NOTICES.md

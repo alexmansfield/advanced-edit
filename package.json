@@ -1,9 +1,10 @@
 {
   "name": "advanced-edit",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Join recorded sections into one demo video",
   "main": "./out/main/index.js",
   "author": "Advanced Evaluations",
+  "license": "MIT",
   "scripts": {
     "format": "prettier --plugin prettier-plugin-svelte --write .",
     "lint": "eslint --cache .",
@@ -19,6 +20,8 @@
     "build:mac": "npm run build && electron-builder --mac",
     "test": "vitest run",
     "bundle-ffmpeg": "node scripts/bundle-ffmpeg.mjs",
+    "bundle-whisper": "node scripts/bundle-whisper.mjs",
+    "release": "node scripts/release.mjs",
     "make-icon": "node scripts/make-icon.mjs"
   },
   "dependencies": {

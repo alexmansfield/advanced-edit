@@ -5,5 +5,5 @@ out
 .eslintcache
 *.log*
 
-# ffmpeg/ffprobe fetched by scripts/bundle-ffmpeg.mjs
+# ffmpeg/ffprobe from scripts/bundle-ffmpeg.mjs, whisper-cli from scripts/bundle-whisper.mjs
 bin
