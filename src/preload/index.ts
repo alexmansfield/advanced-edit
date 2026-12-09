@@ -1,22 +1,17 @@
-import { contextBridge } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
+import { contextBridge, ipcRenderer } from 'electron'
+import type { EditorApi } from '../shared/api'
 
-// Custom APIs for renderer
-const api = {}
-
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
-if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
-    contextBridge.exposeInMainWorld('api', api)
-  } catch (error) {
-    console.error(error)
-  }
-} else {
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
-  // @ts-ignore (define in dts)
-  window.api = api
+/**
+ * Exposes `window.editor` to the page and nothing else. The window is
+ * sandboxed, so this file may import only from 'electron'.
+ */
+const editor: EditorApi = {
+  library: {
+    list: () => ipcRenderer.invoke('library:list'),
+    add: () => ipcRenderer.invoke('library:add'),
+    remove: (id) => ipcRenderer.invoke('library:remove', id)
+  },
+  fileUrl: (id) => `media://file/${id}`
 }
+
+contextBridge.exposeInMainWorld('editor', editor)

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Library from './screens/Library.svelte'
+
   type Screen = 'projects' | 'library'
 
   let screen: Screen = $state('projects')
@@ -17,7 +19,7 @@
   {#if screen === 'projects'}
     <h1>Projects</h1>
   {:else}
-    <h1>Library</h1>
+    <Library />
   {/if}
 </main>
 
