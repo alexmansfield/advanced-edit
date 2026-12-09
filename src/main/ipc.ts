@@ -93,6 +93,13 @@ export function registerIpc({ library, projects, sections, exports }: Services):
   handle('sections:trim', (_event, id, startMs, endMs) =>
     sections.trim(Number(id), optionalNumber(startMs), optionalNumber(endMs))
   )
+  handle('sections:add-cut', (_event, sectionId, startMs, endMs, label) =>
+    sections.addCut(Number(sectionId), Number(startMs), Number(endMs), label)
+  )
+  handle('sections:update-cut', (_event, cutId, startMs, endMs, label) =>
+    sections.updateCut(Number(cutId), Number(startMs), Number(endMs), label)
+  )
+  handle('sections:remove-cut', (_event, cutId) => sections.removeCut(Number(cutId)))
   handle('sections:add-from-library', (_event, projectId, libraryFileIds) =>
     sections.addFromLibrary(
       Number(projectId),

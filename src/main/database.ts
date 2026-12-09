@@ -66,6 +66,17 @@ const MIGRATIONS: string[] = [
     updated_at text not null default (datetime('now'))
   );
   create index exports_recipe_hash on exports (recipe_hash);
+  `,
+  `
+  create table section_cuts (
+    id integer primary key,
+    section_id integer not null references sections (id) on delete cascade,
+    start_ms integer not null,
+    end_ms integer not null check (end_ms > start_ms),
+    label text,
+    created_at text not null default (datetime('now'))
+  );
+  create index section_cuts_section on section_cuts (section_id, start_ms);
   `
 ]
 

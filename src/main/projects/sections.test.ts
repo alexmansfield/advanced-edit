@@ -133,6 +133,87 @@ describe('Sections', () => {
     })
   })
 
+  describe('cuts', () => {
+    let id: number
+
+    beforeEach(async () => {
+      id = sections.add(projectId, 'Scheduling', null, await libraryFile('scheduling.mov', 10))
+    })
+
+    const cutsOf = (): { startMs: number; endMs: number; label: string | null }[] =>
+      section(id).cuts.map(({ startMs, endMs, label }) => ({ startMs, endMs, label }))
+
+    it('adds, edits and removes cuts, sorted by start, leaving the file alone', () => {
+      const later = sections.addCut(id, 6_000, 7_000, 'Directions')
+      sections.addCut(id, 2_000.4, 3_000, '  Hotels  ')
+
+      expect(cutsOf()).toEqual([
+        { startMs: 2_000, endMs: 3_000, label: 'Hotels' },
+        { startMs: 6_000, endMs: 7_000, label: 'Directions' }
+      ])
+
+      sections.updateCut(later, 5_500, 7_500, '')
+      sections.removeCut(section(id).cuts[0].id)
+
+      expect(cutsOf()).toEqual([{ startMs: 5_500, endMs: 7_500, label: null }])
+      expect(section(id).file).not.toBeNull()
+    })
+
+    it('marks the project as changed', () => {
+      database.prepare("update projects set updated_at = '2000-01-01 00:00:00'").run()
+
+      sections.addCut(id, 1_000, 2_000)
+
+      expect(projects.list()[0].updatedAt.startsWith('2000')).toBe(false)
+    })
+
+    it.each([
+      [9_000, 9_000, 'The end of the cut must come after its start.'],
+      [4_000, 3_000, 'The end of the cut must come after its start.'],
+      [10_000, 11_000, 'The cut starts after the end of the file.'],
+      [1_000, 1_050, 'A cut must be at least a tenth of a second long.'],
+      [0, 9_800, 'That would cut almost all of the section. Keep at least half a second.']
+    ])('refuses a cut from %i to %i', (startMs, endMs, message) => {
+      expect(() => sections.addCut(id, startMs, endMs)).toThrow(message)
+    })
+
+    it('keeps cuts within the file', () => {
+      sections.addCut(id, -500, 1_000)
+      sections.addCut(id, 9_000, 12_000)
+
+      expect(cutsOf().map(({ startMs, endMs }) => [startMs, endMs])).toEqual([
+        [0, 1_000],
+        [9_000, 10_000]
+      ])
+    })
+
+    it('counts what other cuts and the trim already leave out', () => {
+      sections.trim(id, 2_000, 8_000)
+      sections.addCut(id, 2_000, 5_000)
+
+      expect(() => sections.addCut(id, 5_200, 8_000)).toThrow('Keep at least half a second.')
+      expect(() => sections.trim(id, 2_000, 5_300)).toThrow(
+        'With its cuts, the trimmed section would be under half a second long.'
+      )
+    })
+
+    it('are cleared when the file is replaced or removed', async () => {
+      sections.addCut(id, 1_000, 2_000)
+      sections.useFile(id, await libraryFile('other.mov'))
+      expect(section(id).cuts).toEqual([])
+
+      sections.addCut(id, 1_000, 2_000)
+      sections.clearFile(id)
+      expect(section(id).cuts).toEqual([])
+    })
+
+    it('needs a file', () => {
+      const empty = sections.add(projectId, 'Waiting')
+
+      expect(() => sections.addCut(empty, 0, 1_000)).toThrow('Give the section a file first.')
+    })
+  })
+
   it('deleting a project takes its sections but leaves the library alone', async () => {
     const file = await libraryFile('take.mov')
     sections.add(projectId, 'Menus', null, file)

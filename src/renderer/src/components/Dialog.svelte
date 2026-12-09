@@ -12,9 +12,11 @@
     lede?: string
     children: Snippet
     footer?: Snippet
+    /** Room for a video player. */
+    wide?: boolean
   }
 
-  let { open = $bindable(), title, lede, children, footer }: Props = $props()
+  let { open = $bindable(), title, lede, children, footer, wide = false }: Props = $props()
 
   let element: HTMLDialogElement
   const titleId = `dialog-${Math.random().toString(36).slice(2)}`
@@ -28,7 +30,13 @@
   })
 </script>
 
-<dialog bind:this={element} class="dialog" aria-labelledby={titleId} onclose={() => (open = false)}>
+<dialog
+  bind:this={element}
+  class="dialog"
+  class:dialog--wide={wide}
+  aria-labelledby={titleId}
+  onclose={() => (open = false)}
+>
   {#if open}
     <div class="dialog__header">
       <h2 class="dialog__title" id={titleId}>{title}</h2>

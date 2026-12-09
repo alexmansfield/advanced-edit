@@ -6,12 +6,15 @@
 <script lang="ts">
   import type { ExportStatus, Project, Section } from '../../../shared/api'
   import { ratioLabel } from '../../../shared/aspect-ratio'
+  import { keptDuration } from '../../../shared/cuts'
+  import CutsDialog from '../components/CutsDialog.svelte'
   import Dialog from '../components/Dialog.svelte'
   import ExportCard from '../components/ExportCard.svelte'
   import FrameCard from '../components/FrameCard.svelte'
   import LibraryPicker from '../components/LibraryPicker.svelte'
+  import SectionPlayer from '../components/SectionPlayer.svelte'
   import TrimDialog from '../components/TrimDialog.svelte'
-  import { formatClock, formatDuration, trimmedDuration } from '../format'
+  import { formatClock, formatDuration } from '../format'
 
   interface Props {
     projectId: number
@@ -47,6 +50,12 @@
   let pickingFor: Section | null = $state(null)
   let isTrimming = $state(false)
   let trimming: Section | null = $state(null)
+  let isCutting = $state(false)
+  let cuttingId: number | null = $state(null)
+  /** The section being cut, as last loaded, so the dialog sees its new cuts. */
+  const cutting = $derived(
+    (project as Project | null)?.sections.find((section) => section.id === cuttingId) ?? null
+  )
 
   /** Counts reloads, so a slow one that finishes after a newer one is ignored. */
   let latestRefresh = 0
@@ -170,6 +179,11 @@
     await refresh()
   }
 
+  function openCuts(section: Section): void {
+    cuttingId = section.id
+    isCutting = true
+  }
+
   function openTrim(section: Section): void {
     trimming = section
     isTrimming = true
@@ -205,23 +219,44 @@
 
     return [
       `${file.displayWidth}×${file.displayHeight} (${ratioLabel({ width: file.displayWidth, height: file.displayHeight })})`,
-      formatDuration(trimmedDuration(file.durationMs, section.trimStartMs, section.trimEndMs)),
+      formatDuration(
+        keptDuration(file.durationMs, section.trimStartMs, section.trimEndMs, section.cuts)
+      ),
       isTrimmed
         ? `Trimmed ${formatClock(section.trimStartMs ?? 0)}–${section.trimEndMs === null ? 'end' : formatClock(section.trimEndMs)}`
         : null,
+      describeCuts(section),
       file.hasAudio ? null : 'no sound'
     ]
       .filter(Boolean)
       .join(' · ')
   }
 
-  /** Play only the trimmed part, using a media fragment (#t=start,end). */
-  function playbackUrl(section: Section): string {
-    const start = (section.trimStartMs ?? 0) / 1000
-    const end = section.trimEndMs === null ? '' : `,${section.trimEndMs / 1000}`
+  /** "2 cuts (−0:09)": how many, and how much they take out of the trimmed section. */
+  function describeCuts(section: Section): string | null {
+    if (section.cuts.length === 0 || !section.file) {
+      return null
+    }
 
-    return `${window.editor.fileUrl(section.file!.id)}#t=${start}${end}`
+    const { durationMs } = section.file
+    const removed =
+      keptDuration(durationMs, section.trimStartMs, section.trimEndMs, []) -
+      keptDuration(durationMs, section.trimStartMs, section.trimEndMs, section.cuts)
+    const count = section.cuts.length === 1 ? '1 cut' : `${section.cuts.length} cuts`
+
+    return `${count} (−${formatDuration(removed)})`
   }
+
+  // Changes made outside the app (by Claude, writing to the database) show
+  // up when the window comes back to the front.
+  $effect(() => {
+    const onFocus = (): void => {
+      refresh()
+    }
+    window.addEventListener('focus', onFocus)
+
+    return () => window.removeEventListener('focus', onFocus)
+  })
 
   // Progress arrives as events while an export runs; a finished export reloads everything.
   $effect(() =>
@@ -354,6 +389,13 @@
                   >
                     Trim
                   </button>
+                  <button
+                    class="btn btn--ghost btn--s"
+                    type="button"
+                    onclick={() => openCuts(section)}
+                  >
+                    Cuts
+                  </button>
                 {/if}
                 <button
                   class="btn btn--ghost btn--s"
@@ -365,8 +407,16 @@
                 </button>
               </div>
               {#if playingId === section.id}
-                <!-- svelte-ignore a11y_media_has_caption -->
-                <video class="section-player" src={playbackUrl(section)} controls autoplay></video>
+                <div class="section-playback">
+                  <SectionPlayer
+                    src={window.editor.fileUrl(file.id)}
+                    durationMs={file.durationMs}
+                    trimStartMs={section.trimStartMs}
+                    trimEndMs={section.trimEndMs}
+                    cuts={section.cuts}
+                    autoplay
+                  />
+                </div>
               {/if}
             </div>
           {/if}
@@ -527,6 +577,7 @@
   />
 
   <TrimDialog bind:open={isTrimming} section={trimming} onSaved={refresh} />
+  <CutsDialog bind:open={isCutting} section={cutting} onSaved={refresh} />
 {/if}
 
 <style>
@@ -534,11 +585,8 @@
     white-space: pre-line;
   }
 
-  .section-player {
+  .section-playback {
     flex-basis: 100%;
-    max-height: 60vh;
     margin-top: 8px;
-    border-radius: var(--radius);
-    background: #000;
   }
 </style>

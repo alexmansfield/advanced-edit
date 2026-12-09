@@ -10,7 +10,7 @@ describe('openDatabase', () => {
 
     const reopened = openDatabase(location)
 
-    expect(reopened.prepare('pragma user_version').get()).toEqual({ user_version: 1 })
+    expect(reopened.prepare('pragma user_version').get()).toEqual({ user_version: 2 })
     expect(reopened.prepare('select title from projects').all()).toEqual([
       { title: 'Product tour' }
     ])

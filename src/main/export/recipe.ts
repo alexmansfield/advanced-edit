@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Fit, Project } from '../../shared/api'
 import type { AspectRatio } from '../../shared/aspect-ratio'
+import { keptRanges, type Range } from '../../shared/cuts'
 import type { FrameDecision } from './frame'
 import { ENCODER_VERSION, type ExportSettings } from './settings'
 
@@ -14,17 +15,16 @@ export interface Canvas {
 }
 
 /**
- * One section's piece of an export: which file on disk and where it starts
- * and ends (null for the file's own start or end). The fingerprint (size and
- * modification time when last read) stands in for the file's contents, so a
- * file edited in place counts as a different source.
+ * One section's piece of an export: which file on disk and which stretches
+ * of it play, in order (the trim window minus the cuts). The fingerprint
+ * (size and modification time when last read) stands in for the file's
+ * contents, so a file edited in place counts as a different source.
  */
 export interface Part {
   path: string
   fingerprint: string
-  trimStartMs: number | null
-  trimEndMs: number | null
-  /** How long the piece plays, for progress. */
+  ranges: Range[]
+  /** How long the piece plays: the ranges added up. */
   durationMs: number
 }
 
@@ -75,12 +75,18 @@ export function buildRecipe(
       return { blocker: `The file for section ${number} is missing. Find it, or choose another.` }
     }
 
+    const ranges = keptRanges(
+      section.file.durationMs,
+      section.trimStartMs,
+      section.trimEndMs,
+      section.cuts
+    )
+
     parts.push({
       path: section.file.path,
       fingerprint: fingerprintOf(section.file.id),
-      trimStartMs: section.trimStartMs,
-      trimEndMs: section.trimEndMs,
-      durationMs: (section.trimEndMs ?? section.file.durationMs) - (section.trimStartMs ?? 0)
+      ranges,
+      durationMs: ranges.reduce((total, range) => total + range.endMs - range.startMs, 0)
     })
   }
 
@@ -97,7 +103,7 @@ export function buildRecipe(
 }
 
 /**
- * The cache key of one part's normalized piece: its source and trim plus
+ * The cache key of one part's normalized piece: its source and ranges plus
  * every setting that shaped its pixels and sound. Which section it belongs
  * to doesn't matter, so moving a section reuses its piece.
  */
@@ -121,8 +127,7 @@ function sourceOf(part: Part): object {
   return {
     path: part.path,
     fingerprint: part.fingerprint,
-    start: part.trimStartMs,
-    end: part.trimEndMs
+    ranges: part.ranges.map((range) => [range.startMs, range.endMs])
   }
 }
 

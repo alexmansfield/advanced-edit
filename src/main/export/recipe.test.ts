@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Fit, LibraryFile, Project, Section } from '../../shared/api'
 import { filterGraph } from './filter-graph'
 import { decideFrame } from './frame'
-import { buildRecipe, canvasFor, type Recipe } from './recipe'
+import { buildRecipe, canvasFor, partKey, type Recipe } from './recipe'
 import { EXPORT_SETTINGS } from './settings'
 
 const file = (id: number, overrides: Partial<LibraryFile> = {}): LibraryFile => ({
@@ -25,6 +25,7 @@ const section = (id: number, overrides: Partial<Section> = {}): Section => ({
   file: file(id),
   trimStartMs: null,
   trimEndMs: null,
+  cuts: [],
   ...overrides
 })
 
@@ -108,14 +109,59 @@ describe('buildRecipe', () => {
         parts: [
           {
             path: '/recordings/take 1.mov',
-            trimStartMs: 2_000,
-            trimEndMs: 12_000,
+            ranges: [{ startMs: 2_000, endMs: 12_000 }],
             durationMs: 10_000
           },
-          { path: '/recordings/take 2.mov', durationMs: 60_000 }
+          {
+            path: '/recordings/take 2.mov',
+            ranges: [{ startMs: 0, endMs: 60_000 }],
+            durationMs: 60_000
+          }
         ]
       }
     })
+  })
+
+  it('leaves cuts out of a part and its length', () => {
+    const cuts = [
+      { id: 1, startMs: 10_000, endMs: 15_000, label: 'Hotels' },
+      { id: 2, startMs: 40_000, endMs: 41_000, label: null }
+    ]
+
+    expect(outcome(project([section(1, { cuts })]))).toMatchObject({
+      recipe: {
+        parts: [
+          {
+            ranges: [
+              { startMs: 0, endMs: 10_000 },
+              { startMs: 15_000, endMs: 40_000 },
+              { startMs: 41_000, endMs: 60_000 }
+            ],
+            durationMs: 54_000
+          }
+        ]
+      }
+    })
+  })
+
+  it('changes its hash and piece key with a cut, but not with its label', () => {
+    const withCut = (startMs: number, label: string | null): Project =>
+      project([
+        section(1, { cuts: [{ id: 1, startMs, endMs: startMs + 2_000, label }] }),
+        section(2)
+      ])
+    const keys = (subject: Project): string[] => {
+      const { recipe } = outcome(subject) as { recipe: Recipe }
+
+      return recipe.parts.map((piece) => partKey(recipe, piece, EXPORT_SETTINGS))
+    }
+    const hash = hashOf(withCut(5_000, 'Hotels'))
+
+    expect(hashOf(withCut(5_000, 'Directions'))).toBe(hash)
+    expect(hashOf(withCut(6_000, 'Hotels'))).not.toBe(hash)
+    expect(hashOf(project([section(1), section(2)]))).not.toBe(hash)
+    expect(keys(withCut(6_000, null))[0]).not.toBe(keys(withCut(5_000, null))[0])
+    expect(keys(withCut(6_000, null))[1]).toBe(keys(withCut(5_000, null))[1])
   })
 
   it('changes its hash with the file, its contents, the trim, the order and the fit, and nothing else', () => {

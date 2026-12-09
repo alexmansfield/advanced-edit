@@ -17,6 +17,13 @@ describe('trim times', () => {
     expect(formatClock(4_000)).toBe('0:04.0')
   })
 
+  it('shows hundredths for cuts', () => {
+    expect(formatClock(43_600, 2)).toBe('0:43.60')
+    expect(formatClock(49_984, 2)).toBe('0:49.98')
+    expect(formatClock(125_005, 2)).toBe('2:05.01')
+    expect(parseClock(formatClock(49_980, 2))).toBe(49_980)
+  })
+
   it.each([
     ['1:05.5', 65_500],
     ['65.5', 65_500],

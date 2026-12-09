@@ -203,7 +203,7 @@ export class Library {
     return Number(result.lastInsertRowid)
   }
 
-  /** Store what was just read from the file, and drop trims that no longer fit inside it. */
+  /** Store what was just read from the file, and drop trims and cuts that no longer fit inside it. */
   private refit(id: number, facts: Facts): number {
     transaction(this.database, () => {
       this.database
@@ -221,6 +221,13 @@ export class Library {
            where library_file_id = ? and (trim_end_ms > ? or trim_start_ms >= ?)`
         )
         .run(id, facts.probe.durationMs, facts.probe.durationMs)
+
+      this.database
+        .prepare(
+          `delete from section_cuts where end_ms > ?
+           and section_id in (select id from sections where library_file_id = ?)`
+        )
+        .run(facts.probe.durationMs, id)
     })
 
     return id

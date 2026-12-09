@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { unlink, writeFile } from 'node:fs/promises'
 import type { Fit } from '../../shared/api'
+import type { Range } from '../../shared/cuts'
 import type { ProbeFile } from '../media/probe'
 import { filterGraph } from './filter-graph'
 import type { Canvas, Part } from './recipe'
@@ -62,22 +63,30 @@ export function ffmpegEncoder(
         )
       }
 
-      const startS = (part.trimStartMs ?? 0) / 1000
-      const endS = Math.min((part.trimEndMs ?? facts.durationMs) / 1000, facts.durationMs / 1000)
-      const lengthS = Math.max(0.1, endS - startS)
-      const audio = facts.hasAudio
-        ? `[0:a:0]aformat=channel_layouts=stereo,loudnorm=I=${settings.loudness}:TP=-1.5:LRA=11,aresample=48000[a]`
-        : 'anullsrc=channel_layout=stereo:sample_rate=48000[a]'
+      const ranges = playableRanges(part, facts.durationMs)
+      const firstS = ranges[0].startMs / 1000
+      const lengthS = Math.max(
+        0.1,
+        ranges.reduce((total, range) => total + range.endMs - range.startMs, 0) / 1000
+      )
+      const loudness = `aformat=channel_layouts=stereo,loudnorm=I=${settings.loudness}:TP=-1.5:LRA=11,aresample=48000[a]`
+      const graph =
+        ranges.length === 1
+          ? `${filterGraph(fit, canvas, settings.fps)};` +
+            (facts.hasAudio ? `[0:a:0]${loudness}` : SILENCE)
+          : joinedGraph(ranges, facts.hasAudio, loudness, (input) =>
+              filterGraph(fit, canvas, settings.fps, input)
+            )
 
       await run(
         ffmpegPath,
         [
           '-ss',
-          seconds(startS),
+          seconds(firstS),
           '-i',
           part.path,
           '-filter_complex',
-          `${filterGraph(fit, canvas, settings.fps)};${audio}`,
+          graph,
           '-map',
           '[v]',
           '-map',
@@ -148,6 +157,72 @@ export function ffmpegEncoder(
       }
     }
   }
+}
+
+const SILENCE = 'anullsrc=channel_layout=stereo:sample_rate=48000[a]'
+/** Each join gets this short fade out and in, so the sound doesn't click. */
+const JOIN_FADE_S = 0.015
+
+/**
+ * The stretches of the file the part plays, clamped to the file as it
+ * actually is (it may be a little shorter than the library remembers).
+ */
+function playableRanges(part: Part, fileDurationMs: number): Range[] {
+  const ranges = part.ranges
+    .map((range) => ({ startMs: range.startMs, endMs: Math.min(range.endMs, fileDurationMs) }))
+    .filter((range) => range.endMs > range.startMs)
+
+  return ranges.length > 0 ? ranges : [{ startMs: 0, endMs: fileDurationMs }]
+}
+
+/**
+ * The filter graph for a part with cuts: each kept range is trimmed out
+ * (times relative to the first, since the input is seeked there), the
+ * pieces are joined with hard cuts, and the result is fitted and levelled
+ * like any other part. Ends in `[v]` and `[a]`.
+ */
+function joinedGraph(
+  ranges: Range[],
+  hasAudio: boolean,
+  loudness: string,
+  fit: (input: string) => string
+): string {
+  const originS = ranges[0].startMs / 1000
+  const filters: string[] = []
+  const inputs: string[] = []
+
+  ranges.forEach((range, index) => {
+    const startS = range.startMs / 1000 - originS
+    const endS = range.endMs / 1000 - originS
+    filters.push(
+      `[0:v]trim=start=${seconds(startS)}:end=${seconds(endS)},setpts=PTS-STARTPTS[v${index}]`
+    )
+    inputs.push(`[v${index}]`)
+
+    if (hasAudio) {
+      const fades = [
+        index > 0 ? `afade=t=in:d=${JOIN_FADE_S}` : null,
+        index < ranges.length - 1
+          ? `afade=t=out:st=${seconds(Math.max(0, endS - startS - JOIN_FADE_S))}:d=${JOIN_FADE_S}`
+          : null
+      ].filter(Boolean)
+      filters.push(
+        `[0:a:0]atrim=start=${seconds(startS)}:end=${seconds(endS)},asetpts=PTS-STARTPTS` +
+          fades.map((fade) => `,${fade}`).join('') +
+          `[a${index}]`
+      )
+      inputs.push(`[a${index}]`)
+    }
+  })
+
+  filters.push(
+    `${inputs.join('')}concat=n=${ranges.length}:v=1:a=${hasAudio ? 1 : 0}[joined]` +
+      (hasAudio ? '[joinedaudio]' : '')
+  )
+  filters.push(fit('[joined]'))
+  filters.push(hasAudio ? `[joinedaudio]${loudness}` : SILENCE)
+
+  return filters.join(';')
 }
 
 /**

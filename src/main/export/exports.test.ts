@@ -111,6 +111,19 @@ describe.skipIf(!binaries.ffmpeg || !binaries.ffprobe)('Exports', () => {
     })
   })
 
+  it('re-encodes only the section whose cuts changed', async () => {
+    await sectionWithClip('intro.mp4')
+    const menus = await sectionWithClip('menus.mp4', { seconds: 3 })
+    await exportTo('first.mp4')
+
+    sections.addCut(menus, 1_000, 2_000, 'Detour')
+    expect(exports.status(projectId).isOutOfDate).toBe(true)
+    await exportTo('second.mp4')
+
+    expect(encoder.normalize).toHaveBeenCalledTimes(3)
+    expect(exports.status(projectId).latest!.durationMs).toBeLessThan(3_300)
+  })
+
   it('leaves the target untouched and says why when a step fails', async () => {
     await sectionWithClip('intro.mp4')
     const target = join(directory, 'keep me.mp4')

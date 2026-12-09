@@ -10,11 +10,15 @@ export function formatDuration(milliseconds: number): string {
     : `${minutes}:${seconds}`
 }
 
-/** A trim point to the tenth of a second: `65_500` → `1:05.5`. */
-export function formatClock(milliseconds: number): string {
-  const tenths = Math.round(milliseconds / 100)
-  const minutes = Math.floor(tenths / 600)
-  const seconds = ((tenths % 600) / 10).toFixed(1).padStart(4, '0')
+/**
+ * A point in a file, to the tenth of a second (`65_500` → `1:05.5`) or, with
+ * `digits` 2, the hundredth (`43_600` → `0:43.60`), as cuts need.
+ */
+export function formatClock(milliseconds: number, digits: 1 | 2 = 1): string {
+  const steps = 10 ** digits
+  const units = Math.round((milliseconds / 1000) * steps)
+  const minutes = Math.floor(units / (60 * steps))
+  const seconds = ((units % (60 * steps)) / steps).toFixed(digits).padStart(3 + digits, '0')
 
   return `${minutes}:${seconds}`
 }
@@ -40,15 +44,6 @@ export function parseClock(text: string): number | null | undefined {
     Number(match[1] ?? 0) * 3600 + Number(match[2] ?? 0) * 60 + Number(match[3].replace(',', '.'))
 
   return Math.round(seconds * 1000)
-}
-
-/** The length a section plays for, given its file's length and its trim. */
-export function trimmedDuration(
-  fileDurationMs: number,
-  trimStartMs: number | null,
-  trimEndMs: number | null
-): number {
-  return (trimEndMs ?? fileDurationMs) - (trimStartMs ?? 0)
 }
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })

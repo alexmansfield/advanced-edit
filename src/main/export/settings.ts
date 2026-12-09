@@ -26,4 +26,4 @@ export const EXPORT_SETTINGS: ExportSettings = {
  * Bumped whenever the way a piece is encoded changes, so cached pieces and
  * the out-of-date check stop matching anything made the old way.
  */
-export const ENCODER_VERSION = 1
+export const ENCODER_VERSION = 2 // 2: parts became ranges (cuts)

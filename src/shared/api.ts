@@ -50,6 +50,15 @@ export interface ProjectSummary {
   updatedAt: string
 }
 
+/** A stretch of a section's file left out, in milliseconds from the file's own start. */
+export interface Cut {
+  id: number
+  startMs: number
+  endMs: number
+  /** What was cut, such as "Hotels and directions". */
+  label: string | null
+}
+
 export interface Section {
   id: number
   title: string
@@ -59,6 +68,8 @@ export interface Section {
   /** Where in the file the section starts and ends; null for the file's own start or end. */
   trimStartMs: number | null
   trimEndMs: number | null
+  /** Ranges left out of the file, sorted by start. Times are the file's, not the trimmed section's. */
+  cuts: Cut[]
 }
 
 /** How a file of another shape is fitted into the project's frame. */
@@ -191,6 +202,9 @@ export interface EditorApi {
     useFile(id: number, libraryFileId: number): Promise<void>
     clearFile(id: number): Promise<void>
     trim(id: number, startMs: number | null, endMs: number | null): Promise<void>
+    addCut(sectionId: number, startMs: number, endMs: number, label: string | null): Promise<number>
+    updateCut(cutId: number, startMs: number, endMs: number, label: string | null): Promise<void>
+    removeCut(cutId: number): Promise<void>
     /** Open the file panel; each video chosen becomes a section, in file-name order. */
     addFromFiles(projectId: number): Promise<NewSectionsResult>
     /** Each library file becomes a section, in file-name order. */

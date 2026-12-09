@@ -15,6 +15,14 @@ interface ProjectRow {
 
 const FITS: Fit[] = ['blur', 'bars', 'crop']
 
+interface CutRow {
+  id: number
+  section_id: number
+  start_ms: number
+  end_ms: number
+  label: string | null
+}
+
 interface SectionRow {
   id: number
   title: string
@@ -68,6 +76,12 @@ export class Projects {
          from sections where project_id = ? order by position, id`
       )
       .all(id) as unknown as SectionRow[]
+    const cuts = this.database
+      .prepare(
+        `select c.id, c.section_id, c.start_ms, c.end_ms, c.label from section_cuts c
+         join sections s on s.id = c.section_id where s.project_id = ? order by c.start_ms, c.id`
+      )
+      .all(id) as unknown as CutRow[]
 
     return {
       id: project.id,
@@ -84,7 +98,15 @@ export class Projects {
         notes: section.notes,
         file: section.library_file_id === null ? null : this.library.get(section.library_file_id),
         trimStartMs: section.trim_start_ms,
-        trimEndMs: section.trim_end_ms
+        trimEndMs: section.trim_end_ms,
+        cuts: cuts
+          .filter((cut) => cut.section_id === section.id)
+          .map((cut) => ({
+            id: cut.id,
+            startMs: cut.start_ms,
+            endMs: cut.end_ms,
+            label: cut.label
+          }))
       }))
     }
   }

@@ -58,6 +58,11 @@ const editor: EditorApi = {
     useFile: (id, libraryFileId) => call('sections:use-file', id, libraryFileId),
     clearFile: (id) => call('sections:clear-file', id),
     trim: (id, startMs, endMs) => call('sections:trim', id, startMs, endMs),
+    addCut: (sectionId, startMs, endMs, label) =>
+      call('sections:add-cut', sectionId, startMs, endMs, label),
+    updateCut: (cutId, startMs, endMs, label) =>
+      call('sections:update-cut', cutId, startMs, endMs, label),
+    removeCut: (cutId) => call('sections:remove-cut', cutId),
     addFromFiles: (projectId) => call('sections:add-from-files', projectId),
     addFromLibrary: (projectId, libraryFileIds) =>
       call('sections:add-from-library', projectId, libraryFileIds)
