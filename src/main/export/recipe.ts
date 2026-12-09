@@ -82,12 +82,21 @@ export function buildRecipe(
       section.cuts
     )
 
+    // A section cut out completely plays nothing, so it adds nothing.
+    if (ranges.length === 0) {
+      continue
+    }
+
     parts.push({
       path: section.file.path,
       fingerprint: fingerprintOf(section.file.id),
       ranges,
       durationMs: ranges.reduce((total, range) => total + range.endMs - range.startMs, 0)
     })
+  }
+
+  if (parts.length === 0) {
+    return { blocker: "Every section is cut out completely, so there's nothing to export." }
   }
 
   if (!frame.ratio || (frame.status !== 'automatic' && frame.status !== 'chosen')) {

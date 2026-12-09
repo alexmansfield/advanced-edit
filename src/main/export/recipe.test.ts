@@ -144,6 +144,25 @@ describe('buildRecipe', () => {
     })
   })
 
+  it('leaves out a section that is cut out completely', () => {
+    const everything = [{ id: 1, startMs: 0, endMs: 60_000, label: 'All of it' }]
+    const result = outcome(project([section(1), section(2, { cuts: everything })]))
+
+    expect(result).toMatchObject({
+      recipe: { parts: [{ path: '/recordings/take 1.mov', durationMs: 60_000 }] }
+    })
+    expect((result as { recipe: Recipe }).recipe.parts).toHaveLength(1)
+  })
+
+  it('has nothing to export when every section is cut out completely', () => {
+    const trimmedAway = section(1, { trimStartMs: 5_000, trimEndMs: 8_000 })
+    const cutAway = { cuts: [{ id: 1, startMs: 4_000, endMs: 9_000, label: null }] }
+
+    expect(outcome(project([{ ...trimmedAway, ...cutAway }]))).toEqual({
+      blocker: "Every section is cut out completely, so there's nothing to export."
+    })
+  })
+
   it('changes its hash and piece key with a cut, but not with its label', () => {
     const withCut = (startMs: number, label: string | null): Project =>
       project([

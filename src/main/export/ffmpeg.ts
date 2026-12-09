@@ -166,13 +166,21 @@ const JOIN_FADE_S = 0.015
 /**
  * The stretches of the file the part plays, clamped to the file as it
  * actually is (it may be a little shorter than the library remembers).
+ * Never falls back to the whole file: a part with nothing left to play
+ * would otherwise put back everything its trim and cuts left out.
  */
-function playableRanges(part: Part, fileDurationMs: number): Range[] {
+export function playableRanges(part: Part, fileDurationMs: number): Range[] {
   const ranges = part.ranges
     .map((range) => ({ startMs: range.startMs, endMs: Math.min(range.endMs, fileDurationMs) }))
     .filter((range) => range.endMs > range.startMs)
 
-  return ranges.length > 0 ? ranges : [{ startMs: 0, endMs: fileDurationMs }]
+  if (ranges.length === 0) {
+    throw new ExportFailed(
+      `A file is shorter than the part of it this project plays. Check that it hasn't changed: ${part.path}`
+    )
+  }
+
+  return ranges
 }
 
 /**

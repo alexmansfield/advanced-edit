@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ffprobe } from '../media/probe'
 import { binaries, makeVideo, temporaryDirectory } from '../test-support'
-import { ExportCancelled, ExportFailed, ffmpegEncoder } from './ffmpeg'
+import { ExportCancelled, ExportFailed, ffmpegEncoder, playableRanges } from './ffmpeg'
 import type { Part } from './recipe'
 import { EXPORT_SETTINGS } from './settings'
 
@@ -147,5 +147,28 @@ describe.skipIf(!binaries.ffmpeg || !binaries.ffprobe)('ffmpeg encoder', () => {
       )
     ).rejects.toBeInstanceOf(ExportFailed)
     expect(existsSync(join(directory, 'x.mp4'))).toBe(false)
+  })
+})
+
+describe('playableRanges', () => {
+  it('clamps the ranges to the file as it is', () => {
+    expect(
+      playableRanges(
+        part('/take.mov', 10_000, [
+          [0, 4_000],
+          [6_000, 12_000]
+        ]),
+        9_000
+      )
+    ).toEqual([
+      { startMs: 0, endMs: 4_000 },
+      { startMs: 6_000, endMs: 9_000 }
+    ])
+  })
+
+  it('refuses, rather than playing the whole file, when nothing of the part is left', () => {
+    expect(() => playableRanges(part('/take.mov', 10_000, [[8_000, 10_000]]), 7_000)).toThrow(
+      ExportFailed
+    )
   })
 })
