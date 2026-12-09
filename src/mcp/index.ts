@@ -1,7 +1,11 @@
 /**
- * The editor's MCP server, run by Claude Code over stdio:
+ * The editor's MCP server, run by Claude Code over stdio. Installed, it runs
+ * from inside the app (the installer registers this command):
  *
- *   ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron out/main/mcp.js
+ *   ELECTRON_RUN_AS_NODE=1 "/Applications/Advanced Edit.app/Contents/MacOS/Advanced Edit" \
+ *     "/Applications/Advanced Edit.app/Contents/Resources/app.asar/out/main/mcp.js"
+ *
+ * In development: `ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron out/main/mcp.js`.
  *
  * It opens the app's own database (the app may be open at the same time;
  * SQLite's WAL mode lets both read while one writes) and works through the
@@ -15,9 +19,7 @@
  */
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { existsSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { openDatabase } from '../main/database'
 import { Exports } from '../main/export/exports'
 import { ExportFailed, ffmpegEncoder } from '../main/export/ffmpeg'
 import { MezzanineCache } from '../main/export/mezzanine-cache'
@@ -36,13 +38,12 @@ import {
 } from '../main/user-data'
 import { backUpOnce } from './backup'
 import { createEditorServer } from './server'
+import { openEditorDatabase, whisperModelPath } from './startup'
 
 /** The app's data folder: where Electron puts it for this app's name. */
 const userData = process.env['EDITOR_USER_DATA'] ?? applicationSupportFolder(APP_NAME)
 
-const WHISPER_MODEL =
-  process.env['EDITOR_WHISPER_MODEL'] ??
-  join(homedir(), 'Library', 'Application Support', 'whisper-models', 'ggml-large-v3-turbo.bin')
+const WHISPER_MODEL = whisperModelPath(userData, process.env['EDITOR_WHISPER_MODEL'])
 
 /** `bin/` beside `out/` in the project, or the packaged app's Resources/bin. */
 const bundledDirectory =
@@ -57,13 +58,7 @@ async function main(): Promise<void> {
     moveLegacyUserData(userData, applicationSupportFolder(LEGACY_APP_NAME))
   }
 
-  const databasePath = join(userData, 'editor.sqlite')
-
-  if (!existsSync(databasePath)) {
-    throw new Error(`No editor database at ${databasePath}. Open the app once first.`)
-  }
-
-  const database = openDatabase(databasePath)
+  const database = openEditorDatabase(userData)
   const ffprobePath = findBinary('ffprobe', {
     bundledDirectory,
     override: process.env['EDITOR_FFPROBE']
@@ -98,9 +93,10 @@ async function main(): Promise<void> {
   if (!ffmpegPath) {
     transcriptsUnavailable = 'ffmpeg is not installed.'
   } else if (!whisperPath) {
-    transcriptsUnavailable = 'whisper.cpp is not installed. Run `brew install whisper-cpp`.'
+    transcriptsUnavailable =
+      'whisper-cli is missing from this copy of Advanced Edit. Run the installer again to fix it.'
   } else if (!existsSync(WHISPER_MODEL)) {
-    transcriptsUnavailable = `The whisper model is missing: ${WHISPER_MODEL}`
+    transcriptsUnavailable = `The speech model for transcripts is missing (${WHISPER_MODEL}). Run the installer again to download it.`
   }
 
   const transcripts =
