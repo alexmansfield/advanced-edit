@@ -90,11 +90,17 @@ export function serveVideo(path: string, rangeHeader: string | null): Response {
   return new Response(body, { status: range ? 206 : 200, headers })
 }
 
+/** What a `media://` URL asks for: a library file or an export, by id. */
+export interface MediaTarget {
+  kind: 'file' | 'export'
+  id: number
+}
+
 /**
- * Which library file a `media://` URL names: `media://file/12` → 12. Null for
+ * Read a `media://` URL: `media://file/12` or `media://export/3`. Null for
  * anything else, so a page can't ask for arbitrary paths.
  */
-export function libraryFileIdFromUrl(url: string): number | null {
+export function mediaTargetFromUrl(url: string): MediaTarget | null {
   let parsed: URL
 
   try {
@@ -105,9 +111,13 @@ export function libraryFileIdFromUrl(url: string): number | null {
 
   const match = /^\/(\d+)$/.exec(parsed.pathname)
 
-  if (parsed.protocol !== 'media:' || parsed.host !== 'file' || !match) {
+  if (parsed.protocol !== 'media:' || !match) {
     return null
   }
 
-  return Number(match[1])
+  if (parsed.host !== 'file' && parsed.host !== 'export') {
+    return null
+  }
+
+  return { kind: parsed.host, id: Number(match[1]) }
 }

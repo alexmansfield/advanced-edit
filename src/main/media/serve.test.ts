@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { standInFile, temporaryDirectory } from '../test-support'
-import { libraryFileIdFromUrl, parseRange, serveVideo } from './serve'
+import { mediaTargetFromUrl, parseRange, serveVideo } from './serve'
 
 describe('parseRange', () => {
   it.each([
@@ -49,19 +49,20 @@ describe('serveVideo', () => {
   })
 })
 
-describe('libraryFileIdFromUrl', () => {
-  it('reads the library file id', () => {
-    expect(libraryFileIdFromUrl('media://file/12')).toBe(12)
+describe('mediaTargetFromUrl', () => {
+  it('reads library files and exports by id', () => {
+    expect(mediaTargetFromUrl('media://file/12')).toEqual({ kind: 'file', id: 12 })
+    expect(mediaTargetFromUrl('media://export/3')).toEqual({ kind: 'export', id: 3 })
   })
 
   it.each([
     'media://file/../../etc/passwd',
     'media://file/%2Fetc%2Fpasswd',
     'media://file/12/extra',
-    'media://export/12',
+    'media://other/12',
     'file:///etc/passwd',
     'nonsense'
   ])('refuses %s', (url) => {
-    expect(libraryFileIdFromUrl(url)).toBeNull()
+    expect(mediaTargetFromUrl(url)).toBeNull()
   })
 })

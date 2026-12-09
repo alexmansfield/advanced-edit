@@ -7,9 +7,12 @@
   type Screen = { name: 'projects' } | { name: 'project'; id: number } | { name: 'library' }
 
   let screen: Screen = $state({ name: 'projects' })
+  /** Bumped on every navigation, so clicking the current tab reloads it. */
+  let visit = $state(0)
 
   function go(next: Screen): void {
     screen = next
+    visit++
     window.scrollTo(0, 0)
   }
 </script>
@@ -37,13 +40,15 @@
 </header>
 
 <main class="app__main">
-  {#if screen.name === 'projects'}
-    <Projects onOpen={(id) => go({ name: 'project', id })} />
-  {:else if screen.name === 'project'}
-    {#key screen.id}
-      <ProjectEditor projectId={screen.id} onBack={() => go({ name: 'projects' })} />
-    {/key}
-  {:else}
-    <Library />
-  {/if}
+  {#key visit}
+    {#if screen.name === 'projects'}
+      <Projects onOpen={(id) => go({ name: 'project', id })} />
+    {:else if screen.name === 'project'}
+      {#key screen.id}
+        <ProjectEditor projectId={screen.id} onBack={() => go({ name: 'projects' })} />
+      {/key}
+    {:else}
+      <Library />
+    {/if}
+  {/key}
 </main>

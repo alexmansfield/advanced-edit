@@ -1,11 +1,14 @@
 <!--
-  One project: its sections in order, each with its file (or waiting for
-  one), and the dialogs for editing sections, picking files and trimming.
-  Export and the frame settings come in the next step.
+  One project: its export and frame, then its sections in order, each with
+  its file (or waiting for one), and the dialogs for editing sections,
+  picking files and trimming.
 -->
 <script lang="ts">
-  import type { Project, Section } from '../../../shared/api'
+  import type { ExportStatus, Project, Section } from '../../../shared/api'
+  import { ratioLabel } from '../../../shared/aspect-ratio'
   import Dialog from '../components/Dialog.svelte'
+  import ExportCard from '../components/ExportCard.svelte'
+  import FrameCard from '../components/FrameCard.svelte'
   import LibraryPicker from '../components/LibraryPicker.svelte'
   import TrimDialog from '../components/TrimDialog.svelte'
   import { formatClock, formatDuration, trimmedDuration } from '../format'
@@ -18,6 +21,7 @@
   let { projectId, onBack }: Props = $props()
 
   let project: Project | null = $state(null)
+  let exportStatus: ExportStatus | null = $state(null)
   let loadError: string | null = $state(null)
   /** A message to show beside one section, or (key 0) under the list. */
   let messages: Record<number, string> = $state({})
@@ -44,9 +48,22 @@
   let isTrimming = $state(false)
   let trimming: Section | null = $state(null)
 
+  /** Counts reloads, so a slow one that finishes after a newer one is ignored. */
+  let latestRefresh = 0
+
   async function refresh(): Promise<void> {
+    const thisRefresh = ++latestRefresh
+
     try {
-      project = await window.editor.projects.get(projectId)
+      const [loadedProject, loadedStatus] = await Promise.all([
+        window.editor.projects.get(projectId),
+        window.editor.exports.status(projectId)
+      ])
+
+      if (thisRefresh === latestRefresh) {
+        project = loadedProject
+        exportStatus = loadedStatus
+      }
     } catch (failure) {
       loadError = (failure as Error).message
     }
@@ -187,7 +204,7 @@
     const isTrimmed = section.trimStartMs !== null || section.trimEndMs !== null
 
     return [
-      `${file.displayWidth}×${file.displayHeight}`,
+      `${file.displayWidth}×${file.displayHeight} (${ratioLabel({ width: file.displayWidth, height: file.displayHeight })})`,
       formatDuration(trimmedDuration(file.durationMs, section.trimStartMs, section.trimEndMs)),
       isTrimmed
         ? `Trimmed ${formatClock(section.trimStartMs ?? 0)}–${section.trimEndMs === null ? 'end' : formatClock(section.trimEndMs)}`
@@ -205,6 +222,21 @@
 
     return `${window.editor.fileUrl(section.file!.id)}#t=${start}${end}`
   }
+
+  // Progress arrives as events while an export runs; a finished export reloads everything.
+  $effect(() =>
+    window.editor.exports.onProgress((event) => {
+      if (event.projectId !== projectId || !exportStatus) {
+        return
+      }
+
+      if ('finished' in event) {
+        refresh()
+      } else {
+        exportStatus = { ...exportStatus, progress: event }
+      }
+    })
+  )
 
   refresh()
 </script>
@@ -227,6 +259,16 @@
       </div>
       <button class="btn btn--ghost btn--s" type="button" onclick={openEditProject}>Rename…</button>
     </header>
+
+    {#if exportStatus}
+      <ExportCard {projectId} status={exportStatus} onChanged={refresh} />
+      <FrameCard
+        {projectId}
+        status={exportStatus}
+        sections={project.sections}
+        onChanged={refresh}
+      />
+    {/if}
 
     {#each project.sections as section, index (section.id)}
       {@const file = section.file}

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { Project, ProjectSummary, Section } from '../../shared/api'
+import type { Fit, Project, ProjectSummary, Section } from '../../shared/api'
+import { reduceRatio } from '../../shared/aspect-ratio'
 import { optionalText, requireTitle, UserError } from '../errors'
 import type { Library } from '../library/library'
 
@@ -7,7 +8,12 @@ interface ProjectRow {
   id: number
   title: string
   description: string | null
+  aspect_width: number | null
+  aspect_height: number | null
+  fit: Fit
 }
+
+const FITS: Fit[] = ['blur', 'bars', 'crop']
 
 interface SectionRow {
   id: number
@@ -67,6 +73,11 @@ export class Projects {
       id: project.id,
       title: project.title,
       description: project.description,
+      fit: project.fit,
+      chosenRatio:
+        project.aspect_width && project.aspect_height
+          ? { width: project.aspect_width, height: project.aspect_height }
+          : null,
       sections: sections.map((section): Section => ({
         id: section.id,
         title: section.title,
@@ -87,14 +98,53 @@ export class Projects {
       .run(requireTitle(title), optionalText(description), id)
   }
 
-  /** Delete the project and its sections. The library files they used stay. */
+  /**
+   * Pick the frame the project is exported in, overriding the shape its files
+   * were recorded in. Only the ratio is kept, in lowest terms.
+   */
+  chooseAspectRatio(id: number, width: number, height: number): void {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
+      throw new UserError('That frame shape is not valid.')
+    }
+
+    const ratio = reduceRatio({ width, height })
+    this.setColumns(id, 'aspect_width = ?, aspect_height = ?', ratio.width, ratio.height)
+  }
+
+  /** Go back to following the shape the files were recorded in. */
+  resetAspectRatio(id: number): void {
+    this.setColumns(id, 'aspect_width = null, aspect_height = null')
+  }
+
+  /** Choose how files of another shape are fitted into the frame. */
+  chooseFit(id: number, fit: unknown): void {
+    if (!FITS.includes(fit as Fit)) {
+      throw new UserError('Choose blurred fill, bars or crop.')
+    }
+
+    this.setColumns(id, 'fit = ?', fit as Fit)
+  }
+
+  /**
+   * Delete the project, its sections and its export records. The library
+   * files and the exported videos themselves stay where they are.
+   */
   delete(id: number): void {
     this.database.prepare('delete from projects where id = ?').run(id)
   }
 
+  private setColumns(id: number, assignments: string, ...values: (string | number)[]): void {
+    this.row(id)
+    this.database
+      .prepare(`update projects set ${assignments}, updated_at = datetime('now') where id = ?`)
+      .run(...values, id)
+  }
+
   private row(id: number): ProjectRow {
     const row = this.database
-      .prepare('select id, title, description from projects where id = ?')
+      .prepare(
+        'select id, title, description, aspect_width, aspect_height, fit from projects where id = ?'
+      )
       .get(id) as ProjectRow | undefined
 
     if (!row) {

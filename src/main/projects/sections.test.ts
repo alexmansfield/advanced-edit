@@ -154,6 +154,23 @@ describe('Sections', () => {
     expect(projects.list()[0].updatedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/)
   })
 
+  it('keeps a picked frame in lowest terms until reset, and the fit', () => {
+    projects.chooseAspectRatio(projectId, 1920, 1080)
+    projects.chooseFit(projectId, 'bars')
+
+    expect(projects.get(projectId)).toMatchObject({
+      chosenRatio: { width: 16, height: 9 },
+      fit: 'bars'
+    })
+
+    projects.resetAspectRatio(projectId)
+
+    expect(projects.get(projectId).chosenRatio).toBeNull()
+    expect(() => projects.chooseFit(projectId, 'stretch')).toThrow(
+      'Choose blurred fill, bars or crop.'
+    )
+  })
+
   it('says so when a project no longer exists', () => {
     expect(() => projects.get(999)).toThrow('This project no longer exists.')
   })

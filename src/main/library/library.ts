@@ -107,6 +107,16 @@ export class Library {
     this.database.prepare('delete from library_files where id = ?').run(id)
   }
 
+  /**
+   * What stands in for the file's contents when deciding whether an export is
+   * out of date: its size and modification time when the library last read it.
+   */
+  fingerprintOf(id: number): string {
+    const row = this.rowById(id)
+
+    return row ? `${row.size_bytes}:${row.modified_ms}` : ''
+  }
+
   /** The file with this id, or null if it isn't in the library. */
   get(id: number): LibraryFile | null {
     const row = this.rowById(id)

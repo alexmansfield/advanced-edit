@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { EditorApi, IpcReply } from '../shared/api'
 
+type ProgressListener = Parameters<EditorApi['exports']['onProgress']>[0]
+
 /**
  * Exposes `window.editor` to the page and nothing else. The window is
  * sandboxed, so this file may import only from 'electron'.
@@ -26,7 +28,26 @@ const editor: EditorApi = {
     create: (title, description) => call('projects:create', title, description),
     get: (id) => call('projects:get', id),
     update: (id, title, description) => call('projects:update', id, title, description),
-    delete: (id) => call('projects:delete', id)
+    delete: (id) => call('projects:delete', id),
+    chooseAspectRatio: (id, width, height) =>
+      call('projects:choose-aspect-ratio', id, width, height),
+    resetAspectRatio: (id) => call('projects:reset-aspect-ratio', id),
+    chooseFit: (id, fit) => call('projects:choose-fit', id, fit)
+  },
+  exports: {
+    status: (projectId) => call('exports:status', projectId),
+    start: (projectId) => call('exports:start', projectId),
+    cancel: (projectId) => call('exports:cancel', projectId),
+    reveal: (projectId) => call('exports:reveal', projectId),
+    onProgress: (listener: ProgressListener) => {
+      const forward = (
+        _event: Electron.IpcRendererEvent,
+        progress: Parameters<ProgressListener>[0]
+      ): void => listener(progress)
+      ipcRenderer.on('exports:progress', forward)
+
+      return () => ipcRenderer.off('exports:progress', forward)
+    }
   },
   sections: {
     add: (projectId, title, notes) => call('sections:add', projectId, title, notes),
@@ -41,7 +62,8 @@ const editor: EditorApi = {
     addFromLibrary: (projectId, libraryFileIds) =>
       call('sections:add-from-library', projectId, libraryFileIds)
   },
-  fileUrl: (id) => `media://file/${id}`
+  fileUrl: (id) => `media://file/${id}`,
+  exportUrl: (id) => `media://export/${id}`
 }
 
 contextBridge.exposeInMainWorld('editor', editor)

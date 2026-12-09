@@ -8,7 +8,11 @@ import { Projects } from './projects/projects'
 import { Sections } from './projects/sections'
 import { findBinary } from './media/binaries'
 import { ffprobe } from './media/probe'
-import { libraryFileIdFromUrl, serveVideo } from './media/serve'
+import { mediaTargetFromUrl, serveVideo } from './media/serve'
+import { Exports } from './export/exports'
+import { ExportFailed, ffmpegEncoder } from './export/ffmpeg'
+import { MezzanineCache } from './export/mezzanine-cache'
+import { EXPORT_SETTINGS } from './export/settings'
 
 /**
  * `media://file/<id>` plays library files. It must be registered before the
@@ -68,32 +72,69 @@ app.whenReady().then(() => {
 
   app.on('browser-window-created', (_, window) => optimizer.watchWindowShortcuts(window))
 
-  const database = openDatabase(join(app.getPath('userData'), 'editor.sqlite'))
+  const userData = app.getPath('userData')
+  const database = openDatabase(join(userData, 'editor.sqlite'))
+  const locations = { bundledDirectory: bundledBinDirectory }
   const ffprobePath = findBinary('ffprobe', {
-    override: process.env['EDITOR_FFPROBE'],
-    bundledDirectory: bundledBinDirectory
+    ...locations,
+    override: process.env['EDITOR_FFPROBE']
   })
+  const ffmpegPath = findBinary('ffmpeg', { ...locations, override: process.env['EDITOR_FFMPEG'] })
 
-  if (!ffprobePath) {
-    console.error('ffprobe was not found. Run `npm run bundle-ffmpeg` or install it with Homebrew.')
+  if (!ffprobePath || !ffmpegPath) {
+    console.error(
+      'ffmpeg or ffprobe was not found. Run `npm run bundle-ffmpeg` or install them with Homebrew.'
+    )
   }
 
-  const library = new Library(database, ffprobePath ? ffprobe(ffprobePath) : async () => null)
+  const probe = ffprobePath ? ffprobe(ffprobePath) : async () => null
+  const library = new Library(database, probe)
+  const projects = new Projects(database, library)
+  const cache = new MezzanineCache(join(userData, 'mezzanines'))
+  const exports = new Exports(
+    database,
+    projects,
+    library,
+    ffmpegPath
+      ? ffmpegEncoder(ffmpegPath, probe, EXPORT_SETTINGS)
+      : {
+          normalize: () =>
+            Promise.reject(new ExportFailed('ffmpeg is missing from this copy of the app.')),
+          concat: () =>
+            Promise.reject(new ExportFailed('ffmpeg is missing from this copy of the app.'))
+        },
+    cache,
+    probe,
+    EXPORT_SETTINGS,
+    (event) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        window.webContents.send('exports:progress', event)
+      }
+    }
+  )
+
+  // Tidy up after the last run before anything new starts.
+  exports
+    .failInterrupted()
+    .catch((error) => console.error('Clearing interrupted exports failed:', error))
+  cache.prune(EXPORT_SETTINGS.mezzanineTtlDays).catch(() => {})
+  app.on('before-quit', () => exports.abortAll())
 
   protocol.handle('media', (request) => {
-    const id = libraryFileIdFromUrl(request.url)
-    const path = id === null ? null : library.pathOf(id)
+    const target = mediaTargetFromUrl(request.url)
+    const path =
+      target === null
+        ? null
+        : target.kind === 'file'
+          ? library.pathOf(target.id)
+          : exports.pathOf(target.id)
 
     return path
       ? serveVideo(path, request.headers.get('range'))
       : new Response('Not found', { status: 404 })
   })
 
-  registerIpc({
-    library,
-    projects: new Projects(database, library),
-    sections: new Sections(database, library)
-  })
+  registerIpc({ library, projects, sections: new Sections(database, library), exports })
   createWindow()
 
   app.on('activate', () => {

@@ -61,10 +61,16 @@ export interface Section {
   trimEndMs: number | null
 }
 
+/** How a file of another shape is fitted into the project's frame. */
+export type Fit = 'blur' | 'bars' | 'crop'
+
 export interface Project {
   id: number
   title: string
   description: string | null
+  fit: Fit
+  /** The frame someone picked, in lowest terms; null to follow the files. */
+  chosenRatio: { width: number; height: number } | null
   /** In the order they play. */
   sections: Section[]
 }
@@ -84,6 +90,65 @@ export interface ChooseFileResult {
   refused: string | null
 }
 
+/** The frame exports are made in, and why. */
+export interface FrameInfo {
+  /**
+   * `pending`: no section has a file yet. `automatic`: every file has one
+   * shape. `chosen`: someone picked. `needs-choice`: files disagree.
+   */
+  status: 'pending' | 'automatic' | 'chosen' | 'needs-choice'
+  /** e.g. `16:9`; null unless automatic or chosen. */
+  label: string | null
+  /** Sections grouped by their file's shape. */
+  groups: { label: string; sectionIds: number[] }[]
+  /** Shapes to offer when a choice is needed. */
+  options: { width: number; height: number; label: string }[]
+}
+
+export type ExportState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
+
+/** The project's most recent finished export. */
+export interface ExportSummary {
+  id: number
+  state: ExportState
+  /** Where the video was (or is being) written. */
+  path: string
+  width: number
+  height: number
+  durationMs: number | null
+  failureReason: string | null
+  /** ISO 8601, UTC. */
+  finishedAt: string | null
+  /** For a finished export: whether the file is still at `path`. */
+  fileExists: boolean
+}
+
+/** Live progress of a running export. */
+export interface ExportProgress {
+  projectId: number
+  exportId: number
+  stage: 'queued' | 'preparing' | 'joining'
+  /** 1-based section being prepared. */
+  part: number
+  partCount: number
+  /** 0–1 for the whole export. */
+  fraction: number
+}
+
+export interface ExportStatus {
+  frame: FrameInfo
+  fit: Fit
+  /** Why the project can't be exported yet, or null when it can. */
+  blocker: string | null
+  latest: ExportSummary | null
+  /** True when the latest finished export no longer matches the project. */
+  isOutOfDate: boolean
+  /** Why the most recent attempt failed, when it did (and came after `latest`). */
+  failure: string | null
+  /** Set while an export of this project is queued or running. */
+  progress: ExportProgress | null
+}
+
 export interface EditorApi {
   library: {
     list(): Promise<LibraryFile[]>
@@ -96,8 +161,24 @@ export interface EditorApi {
     create(title: string, description: string | null): Promise<number>
     get(id: number): Promise<Project>
     update(id: number, title: string, description: string | null): Promise<void>
-    /** Deletes the project and its sections. Library files stay. */
+    /** Deletes the project and its sections. Library files and exported videos stay. */
     delete(id: number): Promise<void>
+    chooseAspectRatio(id: number, width: number, height: number): Promise<void>
+    /** Go back to following the shape the files were recorded in. */
+    resetAspectRatio(id: number): Promise<void>
+    chooseFit(id: number, fit: Fit): Promise<void>
+  }
+  exports: {
+    status(projectId: number): Promise<ExportStatus>
+    /** Ask where to save, then start exporting there. */
+    start(projectId: number): Promise<{ cancelled: boolean }>
+    cancel(projectId: number): Promise<void>
+    /** Show the project's latest exported video in Finder. */
+    reveal(projectId: number): Promise<void>
+    /** Called as exports progress and finish; returns a function that stops listening. */
+    onProgress(
+      listener: (progress: ExportProgress | { projectId: number; finished: true }) => void
+    ): () => void
   }
   sections: {
     add(projectId: number, title: string, notes: string | null): Promise<number>
@@ -117,6 +198,8 @@ export interface EditorApi {
   }
   /** The URL a `<video>` element plays a library file from. */
   fileUrl(id: number): string
+  /** The URL a `<video>` element plays an export from. */
+  exportUrl(id: number): string
 }
 
 /** How the main process answers every call over IPC; the preload unwraps it. */

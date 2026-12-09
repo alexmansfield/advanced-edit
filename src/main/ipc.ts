@@ -1,6 +1,8 @@
-import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { join } from 'node:path'
 import type { AddFilesResult, ChooseFileResult, IpcReply, NewSectionsResult } from '../shared/api'
 import { UserError } from './errors'
+import type { Exports } from './export/exports'
 import type { Library } from './library/library'
 import type { Projects } from './projects/projects'
 import type { Sections } from './projects/sections'
@@ -11,6 +13,7 @@ export interface Services {
   library: Library
   projects: Projects
   sections: Sections
+  exports: Exports
 }
 
 /**
@@ -18,7 +21,7 @@ export interface Services {
  * service; the rules live in the services, where tests can reach them.
  * Arguments come from the page, so ids are coerced to numbers here.
  */
-export function registerIpc({ library, projects, sections }: Services): void {
+export function registerIpc({ library, projects, sections, exports }: Services): void {
   handle('library:list', () => library.list())
   handle('library:add', async (event): Promise<AddFilesResult> => {
     const paths = await chooseVideos(event, { title: 'Add files to the library', multiple: true })
@@ -35,7 +38,45 @@ export function registerIpc({ library, projects, sections }: Services): void {
   handle('projects:update', (_event, id, title, description) =>
     projects.update(Number(id), title, description)
   )
-  handle('projects:delete', (_event, id) => projects.delete(Number(id)))
+  handle('projects:delete', (_event, id) => {
+    exports.cancel(Number(id))
+    projects.delete(Number(id))
+  })
+  handle('projects:choose-aspect-ratio', (_event, id, width, height) =>
+    projects.chooseAspectRatio(Number(id), Number(width), Number(height))
+  )
+  handle('projects:reset-aspect-ratio', (_event, id) => projects.resetAspectRatio(Number(id)))
+  handle('projects:choose-fit', (_event, id, fit) => projects.chooseFit(Number(id), fit))
+
+  handle('exports:status', (_event, projectId) => exports.status(Number(projectId)))
+  handle('exports:start', async (event, projectId): Promise<{ cancelled: boolean }> => {
+    const id = Number(projectId)
+    const { blocker } = exports.status(id)
+
+    if (blocker) {
+      throw new UserError(blocker)
+    }
+
+    const target = await chooseSaveLocation(event, suggestedFilename(projects.get(id).title))
+
+    if (!target) {
+      return { cancelled: true }
+    }
+
+    exports.start(id, target)
+
+    return { cancelled: false }
+  })
+  handle('exports:cancel', (_event, projectId) => exports.cancel(Number(projectId)))
+  handle('exports:reveal', (_event, projectId) => {
+    const path = exports.latestPath(Number(projectId))
+
+    if (!path) {
+      throw new UserError('The exported video is no longer where it was saved.')
+    }
+
+    shell.showItemInFolder(path)
+  })
 
   handle('sections:add', (_event, projectId, title, notes) =>
     sections.add(Number(projectId), title, notes)
@@ -140,6 +181,41 @@ async function chooseVideos(
     : await dialog.showOpenDialog(options)
 
   return result.canceled ? [] : result.filePaths
+}
+
+/**
+ * Ask where to save the export with the Mac's save panel, starting in the
+ * Movies folder. macOS itself asks before replacing an existing file.
+ */
+async function chooseSaveLocation(
+  event: IpcMainInvokeEvent,
+  filename: string
+): Promise<string | null> {
+  const window = BrowserWindow.fromWebContents(event.sender)
+  const options: Electron.SaveDialogOptions = {
+    title: 'Export the video',
+    buttonLabel: 'Export',
+    defaultPath: join(app.getPath('videos'), filename),
+    filters: [{ name: 'MP4 video', extensions: ['mp4'] }],
+    properties: ['createDirectory']
+  }
+
+  const result = window
+    ? await dialog.showSaveDialog(window, options)
+    : await dialog.showSaveDialog(options)
+
+  if (result.canceled || !result.filePath) {
+    return null
+  }
+
+  return result.filePath.toLowerCase().endsWith('.mp4') ? result.filePath : `${result.filePath}.mp4`
+}
+
+/** The project's title as a file name: characters Finder dislikes become dashes. */
+export function suggestedFilename(title: string): string {
+  const name = title.replace(/[/:*?"<>|\\]+/g, '-').replace(/^[\s.-]+|[\s.-]+$/g, '')
+
+  return `${name || 'Video'}.mp4`
 }
 
 function optionalNumber(value: unknown): number | null {
