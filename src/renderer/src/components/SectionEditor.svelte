@@ -30,7 +30,21 @@
   let error: string | null = $state(null)
 
   const file = $derived(section.file!)
-  const isTrimmed = $derived(section.trimStartMs !== null || section.trimEndMs !== null)
+
+  /** What the trim takes off each end of the file; null where nothing is. */
+  const trimmedStart = $derived(
+    section.trimStartMs !== null && section.trimStartMs > 0
+      ? { startMs: 0, endMs: section.trimStartMs }
+      : null
+  )
+  const trimmedEnd = $derived(
+    section.trimEndMs !== null && section.trimEndMs < file.durationMs
+      ? { startMs: section.trimEndMs, endMs: file.durationMs }
+      : null
+  )
+  const hasRemovals = $derived(
+    trimmedStart !== null || trimmedEnd !== null || section.cuts.length > 0
+  )
 
   /** Run a change and reload; a refusal shows under the tools. */
   async function attempt(work: () => Promise<unknown>): Promise<void> {
@@ -115,15 +129,6 @@
           Cancel
         </button>
       {/if}
-      {#if isTrimmed && markedMs === null}
-        <button
-          class="btn btn--ghost btn--s"
-          type="button"
-          onclick={() => attempt(() => window.editor.sections.trim(section.id, null, null))}
-        >
-          Undo trim
-        </button>
-      {/if}
     </div>
     <p class="section-editor__hint text-xs text-secondary">
       {#if markedMs === null}
@@ -138,55 +143,143 @@
     <p class="text-xs" data-intent="danger">{error}</p>
   {/if}
 
-  {#if section.cuts.length > 0}
-    <ul class="section-editor__cuts">
-      {#each section.cuts as cut (cut.id)}
-        <li class="section-editor__cut">
-          <span class="section-editor__swatch" aria-hidden="true"></span>
-          <span class="section-editor__label">
-            <InlineTitle
-              value={cut.label ?? ''}
-              label="cut label"
-              placeholder="Cut"
-              onSave={(label) =>
-                window.editor.sections
-                  .updateCut(cut.id, cut.startMs, cut.endMs, label === '' ? null : label)
-                  .then(onSaved)}
-            />
-          </span>
-          <button
-            class="section-editor__times text-xs"
-            type="button"
-            title="Go to the start of this cut"
-            onclick={() => player?.seek(cut.startMs)}
-          >
-            {formatClock(cut.startMs, 2)}–{formatClock(cut.endMs, 2)} · {formatDuration(
-              cut.endMs - cut.startMs
-            )}
-          </button>
-          <span class="section-editor__actions">
+  {#if hasRemovals}
+    <div class="section-editor__removals">
+      <p class="section-editor__explain text-xs text-secondary">
+        Left out of the export. A trim takes time off the start or end; a cut takes out a stretch in
+        between. The file itself isn't changed.
+      </p>
+      <ul class="section-editor__cuts">
+        {#if trimmedStart}
+          <li class="section-editor__cut">
+            <span class="section-editor__swatch section-editor__swatch--trim" aria-hidden="true"
+            ></span>
+            <span class="section-editor__label">Trimmed off the start</span>
             <button
-              class="btn btn--ghost btn--s"
+              class="section-editor__times text-xs"
               type="button"
-              title="Play from just before the cut, skipping it"
-              onclick={() => playAcross(cut)}
+              title="Go to where the section now starts"
+              onclick={() => player?.seek(trimmedStart.endMs)}
             >
-              <Icon name="play" /> Play across
+              {formatClock(trimmedStart.startMs, 2)}–{formatClock(trimmedStart.endMs, 2)} · {formatDuration(
+                trimmedStart.endMs - trimmedStart.startMs
+              )}
             </button>
+            <span class="section-editor__actions">
+              <button
+                class="btn btn--ghost btn--s"
+                type="button"
+                title="Play from where the section now starts"
+                onclick={() => {
+                  player?.seek(trimmedStart.endMs)
+                  player?.play()
+                }}
+              >
+                <Icon name="play" /> Play start
+              </button>
+              <button
+                class="btn btn--ghost btn--icon btn--s"
+                type="button"
+                data-intent="danger"
+                aria-label="Put back the start"
+                title="Put back what was trimmed off the start"
+                onclick={() =>
+                  attempt(() => window.editor.sections.trim(section.id, null, section.trimEndMs))}
+              >
+                <Icon name="close" />
+              </button>
+            </span>
+          </li>
+        {/if}
+        {#each section.cuts as cut (cut.id)}
+          <li class="section-editor__cut">
+            <span class="section-editor__swatch" aria-hidden="true"></span>
+            <span class="section-editor__label">
+              <InlineTitle
+                value={cut.label ?? ''}
+                label="cut label"
+                placeholder="Cut"
+                onSave={(label) =>
+                  window.editor.sections
+                    .updateCut(cut.id, cut.startMs, cut.endMs, label === '' ? null : label)
+                    .then(onSaved)}
+              />
+            </span>
             <button
-              class="btn btn--ghost btn--icon btn--s"
+              class="section-editor__times text-xs"
               type="button"
-              data-intent="danger"
-              aria-label="Remove {cut.label ?? 'this cut'}"
-              title="Remove this cut"
-              onclick={() => attempt(() => window.editor.sections.removeCut(cut.id))}
+              title="Go to the start of this cut"
+              onclick={() => player?.seek(cut.startMs)}
             >
-              <Icon name="close" />
+              {formatClock(cut.startMs, 2)}–{formatClock(cut.endMs, 2)} · {formatDuration(
+                cut.endMs - cut.startMs
+              )}
             </button>
-          </span>
-        </li>
-      {/each}
-    </ul>
+            <span class="section-editor__actions">
+              <button
+                class="btn btn--ghost btn--s"
+                type="button"
+                title="Play from just before the cut, skipping it"
+                onclick={() => playAcross(cut)}
+              >
+                <Icon name="play" /> Play across
+              </button>
+              <button
+                class="btn btn--ghost btn--icon btn--s"
+                type="button"
+                data-intent="danger"
+                aria-label="Remove {cut.label ?? 'this cut'}"
+                title="Remove this cut"
+                onclick={() => attempt(() => window.editor.sections.removeCut(cut.id))}
+              >
+                <Icon name="close" />
+              </button>
+            </span>
+          </li>
+        {/each}
+        {#if trimmedEnd}
+          <li class="section-editor__cut">
+            <span class="section-editor__swatch section-editor__swatch--trim" aria-hidden="true"
+            ></span>
+            <span class="section-editor__label">Trimmed off the end</span>
+            <button
+              class="section-editor__times text-xs"
+              type="button"
+              title="Go to just before where the section now ends"
+              onclick={() => player?.seek(trimmedEnd.startMs - LEAD_IN_MS)}
+            >
+              {formatClock(trimmedEnd.startMs, 2)}–{formatClock(trimmedEnd.endMs, 2)} · {formatDuration(
+                trimmedEnd.endMs - trimmedEnd.startMs
+              )}
+            </button>
+            <span class="section-editor__actions">
+              <button
+                class="btn btn--ghost btn--s"
+                type="button"
+                title="Play the last few seconds before where the section now ends"
+                onclick={() => {
+                  player?.seek(trimmedEnd.startMs - LEAD_IN_MS)
+                  player?.play()
+                }}
+              >
+                <Icon name="play" /> Play end
+              </button>
+              <button
+                class="btn btn--ghost btn--icon btn--s"
+                type="button"
+                data-intent="danger"
+                aria-label="Put back the end"
+                title="Put back what was trimmed off the end"
+                onclick={() =>
+                  attempt(() => window.editor.sections.trim(section.id, section.trimStartMs, null))}
+              >
+                <Icon name="close" />
+              </button>
+            </span>
+          </li>
+        {/if}
+      </ul>
+    </div>
   {/if}
 </div>
 
@@ -205,6 +298,15 @@
   }
 
   .section-editor__hint {
+    margin: 0;
+  }
+
+  .section-editor__removals {
+    display: grid;
+    gap: 6px;
+  }
+
+  .section-editor__explain {
     margin: 0;
   }
 
@@ -231,6 +333,11 @@
     flex: none;
     border-radius: 2px;
     background: repeating-linear-gradient(-45deg, var(--danger) 0 2px, var(--danger-soft) 2px 4px);
+  }
+
+  /* Matches the timeline, where trimmed-off ends are greyed out. */
+  .section-editor__swatch--trim {
+    background: rgb(29 29 31 / 0.38);
   }
 
   .section-editor__label {
