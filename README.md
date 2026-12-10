@@ -77,13 +77,16 @@ transcripts are made locally with whisper.cpp.
 
 ```bash
 npm install
-npm run bundle-ffmpeg    # pinned, checksummed ffmpeg and ffprobe into bin/
-npm run bundle-whisper   # builds whisper-cli into bin/ (needs cmake and the Xcode command line tools)
+npm run bundle-ffmpeg    # builds ffmpeg and ffprobe (with x264) into bin/, keeping their source in sources/
+npm run bundle-whisper   # builds whisper-cli into bin/
 npm run dev              # the app, rebuilding on changes
 npm test
 npm run typecheck
 npm run lint
 ```
+
+Both bundle scripts build from pinned source and need the Xcode command line
+tools, plus `cmake` (whisper) and `pkg-config` (ffmpeg), e.g. from Homebrew.
 
 To use your development build's MCP server in Claude Code (`npm run dev`
 builds it to `out/main/mcp.js`):
@@ -105,9 +108,10 @@ npm run release                   # then tag, push and publish a GitHub prerelea
 ```
 
 Raise `version` in `package.json` first. The release script runs the tests,
-builds the app, checks it (ad-hoc signature, bundled tools, and the packaged
-MCP server answering), and writes the zip, `SHA256SUMS` and a version-stamped
-`install.sh` to `dist/release`. A new release starts as a prerelease, so the
+builds ffmpeg, whisper-cli and the app, checks it (ad-hoc signature, bundled
+tools, and the packaged MCP server answering), and writes the zip, a
+version-stamped `install.sh`, the ffmpeg and x264 source and `SHA256SUMS` to
+`dist/release`. A new release starts as a prerelease, so the
 install command keeps installing the previous one until you've tried it on
 another Mac and run:
 

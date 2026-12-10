@@ -1,16 +1,18 @@
 /**
  * Builds a release of Advanced Edit on this Mac and, after asking, publishes
- * it to GitHub as a prerelease. Needs git, gh (signed in), cmake and the Xcode
- * command line tools.
+ * it to GitHub as a prerelease. Needs git, gh (signed in), cmake, pkg-config
+ * and the Xcode command line tools.
  *
  * 1. Checks: a clean tree on main, no tag for this version yet, then tests,
  *    type checks and lint.
- * 2. Builds: ffmpeg and whisper-cli into bin/, then the app.
+ * 2. Builds: ffmpeg and whisper-cli from source into bin/ (always afresh,
+ *    so the binaries match the source attached below), then the app.
  * 3. Checks the built app: ad-hoc signed, the RunAsNode fuse the MCP server
  *    needs, the bundled tools, and the packaged MCP server answering over
  *    stdio from an empty data folder.
- * 4. Writes dist/release/: the zip, SHA256SUMS and install.sh with this
- *    version stamped in.
+ * 4. Writes dist/release/: the zip, install.sh with this version stamped
+ *    in, the ffmpeg and x264 source the bundled ffmpeg was built from (the
+ *    GPL asks for it beside the binaries), and SHA256SUMS for all of them.
  * 5. Asks, then tags, pushes and creates the GitHub release as a prerelease,
  *    so `releases/latest` (what the install command uses) doesn't move until
  *    it has been tried on another Mac. Then:
@@ -29,6 +31,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync
@@ -71,8 +74,8 @@ npm('run', 'lint')
 
 // 2. Build
 step('Bundling ffmpeg and whisper-cli')
-npm('run', 'bundle-ffmpeg')
-npm('run', 'bundle-whisper')
+npm('run', 'bundle-ffmpeg', '--', '--force')
+npm('run', 'bundle-whisper', '--', '--force')
 
 step('Building the app')
 rmSync(join(root, 'dist'), { recursive: true, force: true })
@@ -121,13 +124,28 @@ writeFileSync(
   ),
   { mode: 0o755 }
 )
+const sources = readdirSync(join(root, 'sources'))
+
+if (
+  !sources.some((name) => name.startsWith('ffmpeg-')) ||
+  !sources.some((name) => name.startsWith('x264-'))
+) {
+  fail('The ffmpeg and x264 source is missing from sources/.')
+}
+
+for (const name of sources) {
+  copyFileSync(join(root, 'sources', name), join(releaseDirectory, name))
+}
+
+const assets = [zipName, 'install.sh', ...sources]
 writeFileSync(
   join(releaseDirectory, 'SHA256SUMS'),
-  `${sha256(join(releaseDirectory, zipName))}  ${zipName}\n`
+  assets.map((name) => `${sha256(join(releaseDirectory, name))}  ${name}\n`).join('')
 )
+assets.push('SHA256SUMS')
 
 console.log(`\n${tag} is built in ${releaseDirectory}:`)
-for (const name of [zipName, 'SHA256SUMS', 'install.sh']) {
+for (const name of assets) {
   console.log(`  ${name}`)
 }
 
@@ -160,10 +178,8 @@ run(
     '--title',
     `Advanced Edit ${version}`,
     '--notes',
-    `Install or update on an Apple Silicon Mac:\n\n\`\`\`\ncurl -fsSL https://github.com/alexmansfield/advanced-edit/releases/download/${tag}/install.sh | bash\n\`\`\``,
-    join(releaseDirectory, zipName),
-    join(releaseDirectory, 'SHA256SUMS'),
-    join(releaseDirectory, 'install.sh')
+    `Install or update on an Apple Silicon Mac:\n\n\`\`\`\ncurl -fsSL https://github.com/alexmansfield/advanced-edit/releases/download/${tag}/install.sh | bash\n\`\`\`\n\nThe bundled ffmpeg is GPL software; the source it was built from is attached (${sources.join(', ')}). See THIRD_PARTY_NOTICES.md.`,
+    ...assets.map((name) => join(releaseDirectory, name))
   ],
   { inherit: true }
 )

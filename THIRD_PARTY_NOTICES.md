@@ -4,22 +4,21 @@ Advanced Edit's own code is under the MIT license (see `LICENSE`). The app
 also ships the programs below, each as a separate program under its own
 license. Advanced Edit runs them as separate processes and does not link them.
 
-## FFmpeg (`ffmpeg`, `ffprobe`)
+## FFmpeg (`ffmpeg`, `ffprobe`), with x264
 
-- **Version:** FFmpeg 9.1, the static Apple Silicon build by Martin Riedl
-  (<https://ffmpeg.martin-riedl.de>), downloaded from
-  <https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1>.
-- **License:** GNU General Public License, version 3 or later
-  (<https://www.gnu.org/licenses/gpl-3.0.html>). It is built with
-  `--enable-gpl --enable-version3` and includes GPL libraries such as libx264
-  and libx265. Run `ffmpeg -L` for the full notice and `ffmpeg -version` for
-  the exact build configuration.
-- **Source:** FFmpeg's source for this version is at
-  <https://ffmpeg.org/download.html>. To get the corresponding source for
-  this exact build, contact the Advanced Edit maintainers through the
-  project's GitHub repository (<https://github.com/alexmansfield/advanced-edit>).
-  We will provide it for at least three years from the release that
-  included it.
+- **Version:** FFmpeg 9.1 (<https://ffmpeg.org>) with x264 from its stable
+  branch, commit `b35605ace3ddf7c1a5d67a2eb553f034aef41d55`
+  (<https://code.videolan.org/videolan/x264>), built for Advanced Edit by
+  `scripts/bundle-ffmpeg.mjs`.
+- **License:** GNU General Public License, version 2 or later
+  (<https://www.gnu.org/licenses/old-licenses/gpl-2.0.html>), because it
+  includes x264. Run `ffmpeg -L` for the full notice and `ffmpeg -version`
+  for the exact build configuration.
+- **Source:** the complete source for these binaries is attached to the same
+  GitHub release as the app (<https://github.com/alexmansfield/advanced-edit/releases>):
+  `ffmpeg-9.1.tar.xz` and `x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz`.
+  The script that configures and builds them, `scripts/bundle-ffmpeg.mjs`, is
+  in the repository at the release's tag.
 
 ## whisper.cpp (`whisper-cli`)
 

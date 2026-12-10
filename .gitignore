@@ -5,5 +5,7 @@ out
 .eslintcache
 *.log*
 
-# ffmpeg/ffprobe from scripts/bundle-ffmpeg.mjs, whisper-cli from scripts/bundle-whisper.mjs
+# Built by scripts/bundle-ffmpeg.mjs and scripts/bundle-whisper.mjs
 bin
+# ffmpeg and x264 source used for bin/ffmpeg, attached to each release
+sources

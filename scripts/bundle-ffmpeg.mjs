@@ -1,14 +1,21 @@
 /**
- * Puts static Apple Silicon builds of ffmpeg and ffprobe in `bin/`, which
- * electron-builder copies into the packaged app, so the team's Macs need
- * neither Homebrew nor their own ffmpeg.
+ * Builds ffmpeg and ffprobe from source and puts them in `bin/`, which
+ * electron-builder copies into the packaged app.
  *
- * Two checks, neither of which trusts the download server:
- *  - each zip must match a SHA-256 kept in this file (recorded 2026-12-09,
- *    when it also matched the publisher's .sha256 and an earlier download);
- *  - each binary must carry a valid Apple Developer ID signature from the
- *    publisher's team before it is installed or run.
- * Moving to a new release means updating RELEASE_URL and both hashes.
+ * The build has only what the app uses: ffmpeg's own decoders, filters and
+ * encoders (AAC, MJPEG), plus x264 for H.264 export. x264 makes the result
+ * GPL, so each release carries the exact source used. That source is kept
+ * in `sources/`, and the release script attaches it to the GitHub release:
+ *  - the official ffmpeg release tarball, checked against a SHA-256 pinned
+ *    here (recorded 2026-12-09 from https://ffmpeg.org/releases/);
+ *  - x264 at a pinned commit of its stable branch, archived with
+ *    `git archive`.
+ * This script is the rest of the corresponding source: the build
+ * configuration.
+ *
+ * Both are static, and the binaries are checked to link nothing outside
+ * macOS itself. Needs git, pkg-config and the Xcode command line tools.
+ * Moving to a new release means updating the versions and pins below.
  *
  * Usage: npm run bundle-ffmpeg [-- --force]
  */
@@ -16,95 +23,168 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  renameSync,
+  readFileSync,
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-/**
- * Martin Riedl's signed static macOS builds (GPL, with libx264), pinned to
- * one release so every build of the app ships the same binaries.
- */
-const RELEASE_URL = 'https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1'
+const FFMPEG_VERSION = '9.1'
+const FFMPEG_URL = `https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz`
+const FFMPEG_SHA256 = '1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
 
-/** SHA-256 of each release zip. */
-const EXPECTED_SHA256 = {
-  ffmpeg: '1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1',
-  ffprobe: '6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd'
+const X264_REPOSITORY = 'https://code.videolan.org/videolan/x264.git'
+/** The head of x264's stable branch when it was pinned (2026-12-09). */
+const X264_COMMIT = 'b35605ace3ddf7c1a5d67a2eb553f034aef41d55'
+
+/** Libraries a binary may link: macOS's own. */
+const SYSTEM_LIBRARY = /^(\/usr\/lib\/|\/System\/Library\/)/
+
+const root = join(import.meta.dirname, '..')
+const binDirectory = join(root, 'bin')
+const sourcesDirectory = join(root, 'sources')
+const ffmpegArchive = join(sourcesDirectory, `ffmpeg-${FFMPEG_VERSION}.tar.xz`)
+const x264Archive = join(sourcesDirectory, `x264-${X264_COMMIT}.tar.gz`)
+const binaries = ['ffmpeg', 'ffprobe']
+const jobs = String(availableParallelism())
+
+const alreadyBuilt = binaries.every((binary) => existsSync(join(binDirectory, binary)))
+
+if (alreadyBuilt && existsSync(ffmpegArchive) && existsSync(x264Archive)) {
+  if (!process.argv.includes('--force')) {
+    console.log('ffmpeg and ffprobe are already in bin/. Use --force to build them again.')
+    process.exit(0)
+  }
 }
 
-/** Apple Developer ID team of Martin Riedl, who signs these builds. */
-const PUBLISHER_TEAM_ID = 'KU3N25YGLU'
+mkdirSync(sourcesDirectory, { recursive: true })
+const workspace = mkdtempSync(join(tmpdir(), 'bundle-ffmpeg-'))
+const prefix = join(workspace, 'prefix')
 
-const binDirectory = join(import.meta.dirname, '..', 'bin')
-const force = process.argv.includes('--force')
+try {
+  // Sources
+  if (!existsSync(ffmpegArchive) || sha256(ffmpegArchive) !== FFMPEG_SHA256) {
+    console.log(`Downloading ffmpeg ${FFMPEG_VERSION}…`)
+    const response = await fetch(FFMPEG_URL)
 
-mkdirSync(binDirectory, { recursive: true })
+    if (!response.ok) {
+      throw new Error(`Downloading ${FFMPEG_URL} failed: HTTP ${response.status}`)
+    }
 
-for (const binary of Object.keys(EXPECTED_SHA256)) {
-  const target = join(binDirectory, binary)
+    const archive = Buffer.from(await response.arrayBuffer())
 
-  if (existsSync(target) && !force) {
-    console.log(`${binary} is already in bin/. Use --force to download it again.`)
-    continue
-  }
-
-  const workspace = mkdtempSync(join(tmpdir(), 'bundle-ffmpeg-'))
-
-  try {
-    console.log(`Downloading ${binary}…`)
-    const archive = Buffer.from(
-      await download(`${RELEASE_URL}/${binary}.zip`).then((r) => r.arrayBuffer())
-    )
-    const actual = createHash('sha256').update(archive).digest('hex')
-
-    if (actual !== EXPECTED_SHA256[binary]) {
+    if (createHash('sha256').update(archive).digest('hex') !== FFMPEG_SHA256) {
       throw new Error(
-        `The ${binary} download does not match the checksum pinned in this script. Nothing was installed.`
+        'The ffmpeg download does not match the checksum pinned in this script. Nothing was built.'
       )
     }
 
-    const archivePath = join(workspace, `${binary}.zip`)
-    writeFileSync(archivePath, archive)
-    execFileSync('unzip', ['-q', '-o', archivePath, binary, '-d', workspace])
-    verifySignature(join(workspace, binary))
-    renameSync(join(workspace, binary), target)
-    chmodSync(target, 0o755)
-
-    const version = execFileSync(target, ['-hide_banner', '-version']).toString().split('\n')[0]
-    console.log(`${binary}: ${version}`)
-  } finally {
-    rmSync(workspace, { recursive: true, force: true })
+    writeFileSync(ffmpegArchive, archive)
   }
+
+  console.log('Fetching x264…')
+  const x264Source = join(workspace, 'x264')
+  run('git', ['init', '--quiet', x264Source])
+  run('git', ['-C', x264Source, 'fetch', '--quiet', '--depth', '1', X264_REPOSITORY, X264_COMMIT])
+  run('git', ['-C', x264Source, 'checkout', '--quiet', 'FETCH_HEAD'])
+  run('git', [
+    '-C',
+    x264Source,
+    'archive',
+    '--format=tar.gz',
+    `--prefix=x264-${X264_COMMIT}/`,
+    '-o',
+    x264Archive,
+    'HEAD'
+  ])
+
+  // x264
+  console.log('Building x264…')
+  run(
+    './configure',
+    [`--prefix=${prefix}`, '--enable-static', '--enable-pic', '--disable-cli', '--disable-opencl'],
+    x264Source
+  )
+  run('make', ['-j', jobs], x264Source)
+  run('make', ['install'], x264Source)
+
+  // ffmpeg
+  console.log(`Building ffmpeg ${FFMPEG_VERSION} (a few minutes)…`)
+  run('tar', ['-xJf', ffmpegArchive, '-C', workspace])
+  const ffmpegSource = join(workspace, `ffmpeg-${FFMPEG_VERSION}`)
+  run(
+    './configure',
+    [
+      `--prefix=${prefix}`,
+      '--arch=arm64',
+      '--enable-gpl',
+      '--enable-libx264',
+      '--enable-static',
+      '--disable-shared',
+      '--disable-ffplay',
+      '--disable-doc',
+      '--disable-network',
+      // Nothing found on the build Mac by chance (Homebrew libraries would be
+      // missing on another Mac); only what is asked for here.
+      '--disable-autodetect',
+      '--enable-zlib',
+      '--enable-videotoolbox',
+      '--enable-audiotoolbox',
+      '--pkg-config-flags=--static',
+      `--extra-cflags=-I${join(prefix, 'include')}`,
+      `--extra-ldflags=-L${join(prefix, 'lib')}`
+    ],
+    ffmpegSource,
+    { PKG_CONFIG_PATH: join(prefix, 'lib', 'pkgconfig') }
+  )
+  run('make', ['-j', jobs], ffmpegSource)
+
+  mkdirSync(binDirectory, { recursive: true })
+
+  for (const binary of binaries) {
+    const built = join(ffmpegSource, binary)
+    const foreign = linkedLibraries(built).filter((library) => !SYSTEM_LIBRARY.test(library))
+
+    if (foreign.length > 0) {
+      throw new Error(
+        `${binary} links libraries another Mac won't have: ${foreign.join(', ')}. Nothing was installed.`
+      )
+    }
+
+    copyFileSync(built, join(binDirectory, binary))
+    chmodSync(join(binDirectory, binary), 0o755)
+  }
+
+  const version = run(join(binDirectory, 'ffmpeg'), ['-hide_banner', '-version']).split('\n')[0]
+  console.log(`${version}\nffmpeg and ffprobe are in bin/; their source is in sources/.`)
+} finally {
+  rmSync(workspace, { recursive: true, force: true })
 }
 
-/** Throw unless `path` is validly signed by the publisher's Developer ID team. */
-function verifySignature(path) {
-  try {
-    execFileSync('codesign', [
-      '--verify',
-      '--strict',
-      `-R=anchor apple generic and certificate leaf[subject.OU] = "${PUBLISHER_TEAM_ID}"`,
-      path
-    ])
-  } catch {
-    throw new Error(
-      `${path} is not signed by the expected publisher (team ${PUBLISHER_TEAM_ID}). Nothing was installed.`
-    )
-  }
+function sha256(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
 }
 
-async function download(url) {
-  const response = await fetch(url)
+/** Every library `path` loads, as `otool -L` lists them (minus the file itself). */
+function linkedLibraries(path) {
+  return run('otool', ['-L', path])
+    .split('\n')
+    .slice(1)
+    .map((line) => line.trim().split(' (')[0])
+    .filter(Boolean)
+}
 
-  if (!response.ok) {
-    throw new Error(`Downloading ${url} failed: HTTP ${response.status}`)
-  }
-
-  return response
+function run(command, args, cwd = root, env = {}) {
+  return execFileSync(command, args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'inherit'],
+    maxBuffer: 64 * 1024 * 1024
+  })
 }
