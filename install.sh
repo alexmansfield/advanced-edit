@@ -9,8 +9,10 @@
 # 2. Puts it in /Applications (or ~/Applications when that isn't writable).
 # 3. Downloads the speech model for transcripts (about 1.6 GB, once).
 #    Skip it with:  curl -fsSL …/install.sh | bash -s -- --skip-model
-# 4. Registers the app's MCP server with Claude Code as `advanced-edit`,
-#    if Claude Code is installed.
+# 4. Registers the app's MCP server as `advanced-edit` with Claude Code and
+#    Claude Desktop, whichever are installed. Claude Desktop's settings are
+#    edited in place: other servers and settings stay as they were, and the
+#    previous file is kept beside it as …json.before-advanced-edit.
 #
 # Run it again to update. Nothing here needs sudo.
 #
@@ -24,6 +26,7 @@
 #   ADVANCED_EDIT_USER_DATA     the app's data folder (passed to the MCP server)
 #   ADVANCED_EDIT_MODEL_URL     where to download the model from
 #   ADVANCED_EDIT_MCP_NAME      name to register the MCP server under
+#   ADVANCED_EDIT_DESKTOP_CONFIG  Claude Desktop's settings file (treated as installed)
 
 # Everything is inside main, so a download cut off halfway runs nothing.
 main() {
@@ -156,16 +159,87 @@ main() {
     mcp_status="not registered: Claude Code isn't installed. After installing it, run:"
   fi
 
+  # 6. Claude Desktop
+  local desktop_status
+  local desktop_config="${ADVANCED_EDIT_DESKTOP_CONFIG:-$HOME/Library/Application Support/Claude/claude_desktop_config.json}"
+
+  if [[ -z "${ADVANCED_EDIT_DESKTOP_CONFIG:-}" && ! -d /Applications/Claude.app &&
+    ! -d "$HOME/Applications/Claude.app" && ! -d "$(dirname "$desktop_config")" ]]; then
+    desktop_status="not installed, so nothing was changed."
+  else
+    step "Registering the MCP server with Claude Desktop"
+    if [[ -f "$desktop_config" ]]; then
+      cp "$desktop_config" "${desktop_config}.before-advanced-edit"
+    fi
+    if register_with_desktop "$desktop_config" "$mcp_name" "$executable" "$node_entry" \
+      "${ADVANCED_EDIT_USER_DATA:-}" "$workspace"; then
+      desktop_status="registered as \`${mcp_name}\`."
+      if [[ "$(osascript -e 'application id "com.anthropic.claudefordesktop" is running' 2>/dev/null)" == "true" ]]; then
+        desktop_status+=" Quit Claude Desktop (Cmd-Q) and open it again to use it."
+      fi
+    else
+      desktop_status="not registered: its settings file isn't valid JSON, so it was left alone (${desktop_config})."
+    fi
+  fi
+
   say ""
   say "Done."
-  say "  App:          ${app}"
-  say "  Speech model: ${model_status}"
-  say "  Claude Code:  ${mcp_status}"
+  say "  App:            ${app}"
+  say "  Speech model:   ${model_status}"
+  say "  Claude Code:    ${mcp_status}"
   if [[ "$mcp_status" == not* ]]; then
-    say "    claude mcp add -s user ${mcp_name} ${env_args[*]} -- \"${executable}\" \"${node_entry}\""
+    say "      claude mcp add -s user ${mcp_name} ${env_args[*]} -- \"${executable}\" \"${node_entry}\""
   fi
+  say "  Claude Desktop: ${desktop_status}"
   say ""
-  say "To uninstall: delete \"${app}\" and \"${user_data}\", then run: claude mcp remove ${mcp_name} -s user"
+  say "To uninstall: delete \"${app}\" and \"${user_data}\", run: claude mcp remove ${mcp_name} -s user"
+  say "and remove \"${mcp_name}\" from Claude Desktop's settings (Settings > Developer > Edit Config)."
+}
+
+# Add or replace server $2 in Claude Desktop's settings file $1, keeping
+# everything else in it. macOS's own JavaScript does the JSON (a new Mac may
+# have no Python). Fails, changing nothing, if the file isn't valid JSON.
+register_with_desktop() {
+  local script="$6/desktop.js"
+  cat >"$script" <<'JS'
+ObjC.import('Foundation')
+
+function run(argv) {
+  const [path, name, command, entry, userData] = argv
+  const files = $.NSFileManager.defaultManager
+  let settings = {}
+
+  if (files.fileExistsAtPath(path)) {
+    const text = $.NSString.stringWithContentsOfFileEncodingError(path, $.NSUTF8StringEncoding, null)
+    if (text.isNil()) {
+      throw new Error('unreadable')
+    }
+    if (text.js.trim() !== '') {
+      settings = JSON.parse(text.js)
+    }
+  }
+
+  if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) {
+    throw new Error('not an object')
+  }
+
+  const env = { ELECTRON_RUN_AS_NODE: '1' }
+  if (userData) {
+    env.EDITOR_USER_DATA = userData
+  }
+  settings.mcpServers = settings.mcpServers || {}
+  settings.mcpServers[name] = { command, args: [entry], env }
+
+  const folder = $(path).stringByDeletingLastPathComponent
+  files.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(folder, true, $(), null)
+  const written = $(JSON.stringify(settings, null, 2) + '\n').writeToFileAtomicallyEncodingError(
+    path, true, $.NSUTF8StringEncoding, null)
+  if (!written) {
+    throw new Error('not written')
+  }
+}
+JS
+  osascript -l JavaScript "$script" "$1" "$2" "$3" "$4" "$5" >/dev/null 2>&1
 }
 
 say() { printf '%s\n' "$*"; }

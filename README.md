@@ -6,7 +6,8 @@ cut out the stretches you don't want, put the sections in order, and export a
 single MP4. Your recordings are never changed: trims and cuts are only notes
 the export follows.
 
-It comes with an MCP server, so Claude Code can do the editing with you: read
+It comes with an MCP server, so Claude (in Claude Code or the Claude desktop
+app) can do the editing with you: read
 what's said in each recording, find dead air, look at what's on screen, and
 make labelled cuts you can review in the app.
 
@@ -26,9 +27,13 @@ The installer:
    `/Applications`);
 3. downloads the speech model used for transcripts (1.6 GB, once). To skip
    it, add `-s -- --skip-model` after `bash`;
-4. registers the MCP server with Claude Code as `advanced-edit`, if
-   [Claude Code](https://claude.com/claude-code) is installed. If it isn't,
-   the installer prints the command to run once it is.
+4. registers the MCP server as `advanced-edit` with
+   [Claude Code](https://claude.com/claude-code) and the
+   [Claude desktop app](https://claude.ai/download), whichever you have. For
+   the desktop app it adds one entry to its settings file and leaves your other
+   servers and settings alone, keeping the previous file beside it as
+   `claude_desktop_config.json.before-advanced-edit`. If you install Claude
+   Code or the desktop app later, run the installer again.
 
 Nothing needs `sudo`. ffmpeg and whisper.cpp come inside the app, so you don't
 need Homebrew.
@@ -50,13 +55,17 @@ rm -rf "/Applications/Advanced Edit.app" "$HOME/Library/Application Support/Adva
 claude mcp remove advanced-edit -s user
 ```
 
+In the Claude desktop app, also remove the `advanced-edit` entry under
+**Settings → Developer → Edit Config**, then quit and reopen the app.
+
 Your recordings and exported videos are your own files and stay where they
 are.
 
 ## Using it with Claude
 
-After installing, start a new Claude Code session. Claude can then see your
-projects and library, and you can ask for things like:
+After installing, start a new Claude Code session, or quit and reopen the
+Claude desktop app. Claude can then see your projects and library, and you can
+ask for things like:
 
 - "Transcribe section 2 of my demo project and suggest what to cut to get it
   under a minute."
