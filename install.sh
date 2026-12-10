@@ -13,6 +13,7 @@
 #    Claude Desktop, whichever are installed. Claude Desktop's settings are
 #    edited in place: other servers and settings stay as they were, and the
 #    previous file is kept beside it as …json.before-advanced-edit.
+# 5. Opens the app.
 #
 # Run it again to update. Nothing here needs sudo.
 #
@@ -27,6 +28,7 @@
 #   ADVANCED_EDIT_MODEL_URL     where to download the model from
 #   ADVANCED_EDIT_MCP_NAME      name to register the MCP server under
 #   ADVANCED_EDIT_DESKTOP_CONFIG  Claude Desktop's settings file (treated as installed)
+#   ADVANCED_EDIT_NO_OPEN       set to 1 to leave the app closed afterwards
 
 # Everything is inside main, so a download cut off halfway runs nothing.
 main() {
@@ -194,6 +196,13 @@ main() {
   say ""
   say "To uninstall: delete \"${app}\" and \"${user_data}\", run: claude mcp remove ${mcp_name} -s user"
   say "and remove \"${mcp_name}\" from Claude Desktop's settings (Settings > Developer > Edit Config)."
+
+  # 7. Open it
+  if [[ "${ADVANCED_EDIT_NO_OPEN:-}" != 1 ]]; then
+    say ""
+    step "Opening Advanced Edit"
+    open "$app" || say "Couldn't open it. Find it in ${apps_dir}."
+  fi
 }
 
 # Add or replace server $2 in Claude Desktop's settings file $1, keeping
