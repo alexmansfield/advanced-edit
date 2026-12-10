@@ -19,16 +19,17 @@ export function openEditorDatabase(userData: string): DatabaseSync {
 
 /**
  * Where the whisper model is: `override` when given, else the copy the
- * installer puts in the app's data folder, else one in the folder an earlier
- * hand-made setup used. With none there, the installer's place, so a
- * "missing" message points where the file belongs.
+ * installer put in one of the data folders (a development copy can borrow
+ * the installed app's), else one in the folder an earlier hand-made setup
+ * used. With none there, the first data folder's place, so a "missing"
+ * message points where the file belongs.
  */
-export function whisperModelPath(userData: string, override?: string): string {
+export function whisperModelPath(userDataFolders: string[], override?: string): string {
   if (override) {
     return override
   }
 
-  const installed = join(userData, 'models', WHISPER_MODEL_FILENAME)
+  const installed = userDataFolders.map((folder) => join(folder, 'models', WHISPER_MODEL_FILENAME))
   const handMade = join(
     homedir(),
     'Library',
@@ -37,5 +38,5 @@ export function whisperModelPath(userData: string, override?: string): string {
     WHISPER_MODEL_FILENAME
   )
 
-  return [installed, handMade].find((path) => existsSync(path)) ?? installed
+  return [...installed, handMade].find((path) => existsSync(path)) ?? installed[0]
 }

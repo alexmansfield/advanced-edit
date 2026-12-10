@@ -97,11 +97,16 @@ npm run lint
 Both bundle scripts build from pinned source and need the Xcode command line
 tools, plus `cmake` (whisper) and `pkg-config` (ffmpeg), e.g. from Homebrew.
 
-To use your development build's MCP server in Claude Code (`npm run dev`
-builds it to `out/main/mcp.js`):
+A development copy and an installed Advanced Edit can be used side by side.
+Run from the source, the app and its MCP server keep their data in
+`~/Library/Application Support/Advanced Edit Dev` (on first use, a copy of
+the installed app's projects and transcripts) and the window is titled
+"Advanced Edit (Dev)". Register the development MCP server under its own name
+so the installer's `advanced-edit` entry stays separate (`npm run dev` builds
+it to `out/main/mcp.js`):
 
 ```bash
-claude mcp add -s user advanced-edit -e ELECTRON_RUN_AS_NODE=1 -- \
+claude mcp add -s user advanced-edit-dev -e ELECTRON_RUN_AS_NODE=1 -- \
   "$PWD/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" "$PWD/out/main/mcp.js"
 ```
 

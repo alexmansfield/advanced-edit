@@ -13,14 +13,20 @@ describe('MCP startup', () => {
     database.close()
   })
 
-  it('uses the model the installer put in the data folder, or an override', () => {
+  it('uses the model the installer put in a data folder, or an override', () => {
     const userData = temporaryDirectory()
-    const installed = join(userData, 'models', WHISPER_MODEL_FILENAME)
+    const installedApp = temporaryDirectory()
+    const borrowed = join(installedApp, 'models', WHISPER_MODEL_FILENAME)
+    const own = join(userData, 'models', WHISPER_MODEL_FILENAME)
 
-    expect(whisperModelPath(userData, '/elsewhere/model.bin')).toBe('/elsewhere/model.bin')
+    expect(whisperModelPath([userData], '/elsewhere/model.bin')).toBe('/elsewhere/model.bin')
+
+    mkdirSync(join(installedApp, 'models'))
+    writeFileSync(borrowed, 'model')
+    expect(whisperModelPath([userData, installedApp])).toBe(borrowed)
 
     mkdirSync(join(userData, 'models'))
-    writeFileSync(installed, 'model')
-    expect(whisperModelPath(userData)).toBe(installed)
+    writeFileSync(own, 'model')
+    expect(whisperModelPath([userData, installedApp])).toBe(own)
   })
 })

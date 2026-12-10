@@ -15,12 +15,7 @@ import { Exports } from './export/exports'
 import { ExportFailed, ffmpegEncoder } from './export/ffmpeg'
 import { MezzanineCache } from './export/mezzanine-cache'
 import { EXPORT_SETTINGS } from './export/settings'
-import {
-  APP_NAME,
-  applicationSupportFolder,
-  LEGACY_APP_NAME,
-  moveLegacyUserData
-} from './user-data'
+import { APP_NAME, userDataFolder } from './user-data'
 
 /**
  * `media://file/<id>` plays library files. It must be registered before the
@@ -33,8 +28,9 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
-// The app was renamed; bring the data from its old folder before anything opens it.
-moveLegacyUserData(app.getPath('userData'), applicationSupportFolder(LEGACY_APP_NAME))
+// An installed copy and a development copy (`npm run dev`) each keep their own
+// data, so both can be used on one Mac. Set before anything opens it.
+app.setPath('userData', userDataFolder(!app.isPackaged))
 
 /** Where the app's own ffmpeg/ffprobe are: `bin/` in dev, `Resources/bin` when packaged. */
 const bundledBinDirectory = app.isPackaged
@@ -62,7 +58,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 640,
     show: false,
-    title: APP_NAME,
+    title: app.isPackaged ? APP_NAME : `${APP_NAME} (Dev)`,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -72,6 +68,8 @@ function createWindow(): void {
     }
   })
 
+  // Keep the title above, not the page's <title>, so a development copy is labelled.
+  mainWindow.on('page-title-updated', (event) => event.preventDefault())
   mainWindow.on('ready-to-show', () => (isTestRun ? mainWindow.showInactive() : mainWindow.show()))
 
   mainWindow.webContents.setWindowOpenHandler((details) => {

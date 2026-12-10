@@ -30,20 +30,21 @@ import { ffprobe } from '../main/media/probe'
 import { TranscriptCache, whisperTranscriber } from '../main/media/transcribe'
 import { Projects } from '../main/projects/projects'
 import { Sections } from '../main/projects/sections'
-import {
-  APP_NAME,
-  applicationSupportFolder,
-  LEGACY_APP_NAME,
-  moveLegacyUserData
-} from '../main/user-data'
+import { APP_NAME, applicationSupportFolder, userDataFolder } from '../main/user-data'
 import { backUpOnce } from './backup'
 import { createEditorServer } from './server'
 import { openEditorDatabase, whisperModelPath } from './startup'
 
-/** The app's data folder: where Electron puts it for this app's name. */
-const userData = process.env['EDITOR_USER_DATA'] ?? applicationSupportFolder(APP_NAME)
+/** Run from inside an installed app (its `app.asar`), not from the source's `out/`. */
+const isInstalled = __dirname.includes('app.asar')
 
-const WHISPER_MODEL = whisperModelPath(userData, process.env['EDITOR_WHISPER_MODEL'])
+/** The same data folder the matching app uses: installed, or development. */
+const userData = process.env['EDITOR_USER_DATA'] ?? userDataFolder(!isInstalled)
+
+const WHISPER_MODEL = whisperModelPath(
+  [userData, applicationSupportFolder(APP_NAME)],
+  process.env['EDITOR_WHISPER_MODEL']
+)
 
 /** `bin/` beside `out/` in the project, or the packaged app's Resources/bin. */
 const bundledDirectory =
@@ -53,11 +54,6 @@ const bundledDirectory =
   ].find((directory) => existsSync(directory)) ?? join(__dirname, '..', '..', 'bin')
 
 async function main(): Promise<void> {
-  if (!process.env['EDITOR_USER_DATA']) {
-    // Claude may start the server before the renamed app has moved its data.
-    moveLegacyUserData(userData, applicationSupportFolder(LEGACY_APP_NAME))
-  }
-
   const database = openEditorDatabase(userData)
   const ffprobePath = findBinary('ffprobe', {
     bundledDirectory,

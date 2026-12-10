@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { temporaryDirectory } from './test-support'
-import { moveLegacyUserData } from './user-data'
+import { openDatabase } from './database'
+import { moveLegacyUserData, seedDevUserData } from './user-data'
 
 describe('moveLegacyUserData', () => {
   const folders = (): { current: string; legacy: string } => {
@@ -45,5 +46,45 @@ describe('moveLegacyUserData', () => {
     moveLegacyUserData(current, join(temporaryDirectory(), 'missing'))
 
     expect(existsSync(current)).toBe(false)
+  })
+})
+
+describe('seedDevUserData', () => {
+  const installedApp = (): string => {
+    const folder = temporaryDirectory()
+    const database = openDatabase(join(folder, 'editor.sqlite'))
+    database.prepare("insert into projects (title) values ('Product tour')").run()
+    database.close()
+    mkdirSync(join(folder, 'transcripts'))
+    writeFileSync(join(folder, 'transcripts', 'a.json'), '{}')
+    mkdirSync(join(folder, 'mezzanines'))
+
+    return folder
+  }
+  const titles = (folder: string): unknown[] => {
+    const database = openDatabase(join(folder, 'editor.sqlite'))
+    const rows = database.prepare('select title from projects').all()
+    database.close()
+
+    return rows.map((row) => row.title)
+  }
+
+  it('copies the installed app’s projects and transcripts, not its caches, the first time', () => {
+    const installed = installedApp()
+    const dev = join(temporaryDirectory(), 'Advanced Edit Dev')
+    seedDevUserData(dev, installed)
+
+    expect(titles(dev)).toEqual(['Product tour'])
+    expect(existsSync(join(dev, 'transcripts', 'a.json'))).toBe(true)
+    expect(existsSync(join(dev, 'mezzanines'))).toBe(false)
+  })
+
+  it('never copies over a development database that already exists', () => {
+    const installed = installedApp()
+    const dev = temporaryDirectory()
+    openDatabase(join(dev, 'editor.sqlite')).close()
+    seedDevUserData(dev, installed)
+
+    expect(titles(dev)).toEqual([])
   })
 })
