@@ -118,16 +118,18 @@ environment variables the server reads are listed at the top of
 
 ```bash
 npm run release -- --build-only   # build and check, publish nothing
-npm run release                   # then tag, push and publish a GitHub prerelease, after asking
+npm run release                   # then tag, push and publish the latest release, after asking
+npm run release -- --prerelease   # the same, but as a prerelease to try first
 ```
 
 Raise `version` in `package.json` first. The release script runs the tests,
 builds ffmpeg, whisper-cli and the app, checks it (ad-hoc signature, bundled
 tools, and the packaged MCP server answering), and writes the zip, a
 version-stamped `install.sh`, the ffmpeg and x264 source and `SHA256SUMS` to
-`dist/release`. A new release starts as a prerelease, so the
-install command keeps installing the previous one until you've tried it on
-another Mac and run:
+`dist/release`. A release is published as the latest, so the install command
+gets it straight away. For a risky change (the installer, a data migration),
+publish with `--prerelease` instead: the install command keeps installing the
+previous version until you've tried it on another Mac and run:
 
 ```bash
 gh release edit v<version> --prerelease=false --latest

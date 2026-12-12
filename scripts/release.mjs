@@ -1,6 +1,6 @@
 /**
  * Builds a release of Advanced Edit on this Mac and, after asking, publishes
- * it to GitHub as a prerelease. Needs git, gh (signed in), cmake, pkg-config
+ * it to GitHub as the latest release. Needs git, gh (signed in), cmake, pkg-config
  * and the Xcode command line tools.
  *
  * 1. Checks: a clean tree on main, no tag for this version yet, then tests,
@@ -13,12 +13,14 @@
  * 4. Writes dist/release/: the zip, install.sh with this version stamped
  *    in, the ffmpeg and x264 source the bundled ffmpeg was built from (the
  *    GPL asks for it beside the binaries), and SHA256SUMS for all of them.
- * 5. Asks, then tags, pushes and creates the GitHub release as a prerelease,
- *    so `releases/latest` (what the install command uses) doesn't move until
- *    it has been tried on another Mac. Then:
+ * 5. Asks, then tags, pushes and creates the GitHub release, marked latest,
+ *    so the install command (`releases/latest`) gets it straight away. With
+ *    --prerelease it's published as a prerelease instead, for a risky change
+ *    (the installer, a data migration) to try before anyone else gets it;
+ *    promote it later with:
  *      gh release edit v<version> --prerelease=false --latest
  *
- * Usage: npm run release [-- --build-only]
+ * Usage: npm run release [-- --build-only | --prerelease]
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -49,6 +51,8 @@ const releaseDirectory = join(root, 'dist', 'release')
 const EXPECTED_TOOLS = 22
 
 const buildOnly = process.argv.includes('--build-only')
+const prerelease = process.argv.includes('--prerelease')
+const kind = prerelease ? 'prerelease' : 'release, marked latest'
 
 step(`Releasing Advanced Edit ${tag}`)
 
@@ -157,7 +161,7 @@ if (buildOnly) {
 // 5. Publish, after asking
 const prompt = createInterface({ input: process.stdin, output: process.stdout })
 const answer = await prompt.question(
-  `\nTag ${tag}, push main and the tag, and create a GitHub prerelease with these files? [y/N] `
+  `\nTag ${tag}, push main and the tag, and create a GitHub ${kind}, with these files? [y/N] `
 )
 prompt.close()
 
@@ -174,7 +178,7 @@ run(
     'release',
     'create',
     tag,
-    '--prerelease',
+    ...(prerelease ? ['--prerelease'] : ['--latest']),
     '--title',
     `Advanced Edit ${version}`,
     '--notes',
@@ -184,13 +188,17 @@ run(
   { inherit: true }
 )
 
-console.log(`\nPublished ${tag} as a prerelease. Try it on another Mac with:`)
-console.log(
-  `  curl -fsSL https://github.com/alexmansfield/advanced-edit/releases/download/${tag}/install.sh | bash`
-)
-console.log(
-  `Then make it the one everyone gets:\n  gh release edit ${tag} --prerelease=false --latest`
-)
+if (prerelease) {
+  console.log(`\nPublished ${tag} as a prerelease. Try it on another Mac with:`)
+  console.log(
+    `  curl -fsSL https://github.com/alexmansfield/advanced-edit/releases/download/${tag}/install.sh | bash`
+  )
+  console.log(
+    `Then make it the one everyone gets:\n  gh release edit ${tag} --prerelease=false --latest`
+  )
+} else {
+  console.log(`\nPublished ${tag} as the latest release: the install command now gets it.`)
+}
 
 /**
  * Start the packaged MCP server the way Claude Code will, with an empty
