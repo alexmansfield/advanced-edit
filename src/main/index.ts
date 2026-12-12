@@ -15,6 +15,7 @@ import { Exports } from './export/exports'
 import { ExportFailed, ffmpegEncoder } from './export/ffmpeg'
 import { MezzanineCache } from './export/mezzanine-cache'
 import { EXPORT_SETTINGS } from './export/settings'
+import { isSafeExternalLink } from './navigation'
 import { APP_NAME, userDataFolder } from './user-data'
 
 /**
@@ -72,10 +73,19 @@ function createWindow(): void {
   mainWindow.on('page-title-updated', (event) => event.preventDefault())
   mainWindow.on('ready-to-show', () => (isTestRun ? mainWindow.showInactive() : mainWindow.show()))
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+  // The app never opens windows of its own: web links go to the browser.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternalLink(url)) shell.openExternal(url)
 
     return { action: 'deny' }
+  })
+
+  // Screens change by #hash, which doesn't fire this, so the window never needs
+  // to load another page. Refusing every load also stops a file dropped on the
+  // window from replacing the app.
+  mainWindow.webContents.on('will-navigate', (event) => {
+    event.preventDefault()
+    if (isSafeExternalLink(event.url)) shell.openExternal(event.url)
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
