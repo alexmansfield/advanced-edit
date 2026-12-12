@@ -1,8 +1,11 @@
 <!--
   One project: its sections in order, each with its file (or waiting for
-  one). The export and frame are a small toolbar in the header, since they're
-  done now and then rather than worked on; they only come down above the
-  sections when something needs a decision or went wrong. Titles are edited where they stand; a
+  one). The header is the title block (crumbs, title, a summary line and a
+  trash button whose drop-down asks before deleting the project), then an action bar that sticks under the
+  app bar so it stays in reach however long the list grows: adding sections
+  on the left, the frame and export on the right. Frame and export trouble
+  comes down above the sections only when something needs a decision or went
+  wrong. Titles are edited where they stand; a
   section is reordered by its drag handle (or the arrow keys on it), and
   opened up to see its file's details and play, trim and cut it in place.
   Every file comes from the library picker, which also adds new files.
@@ -12,7 +15,6 @@
   import { tick } from 'svelte'
   import { ratioLabel } from '../../../shared/aspect-ratio'
   import { keptDuration } from '../../../shared/cuts'
-  import Dialog from '../components/Dialog.svelte'
   import ExportControls from '../components/ExportControls.svelte'
   import ExportNotices from '../components/ExportNotices.svelte'
   import FrameChoice from '../components/FrameChoice.svelte'
@@ -39,7 +41,6 @@
   let openId: number | null = $state(null)
   /** The section just added, whose title opens ready to type over. */
   let newSectionId: number | null = $state(null)
-  let isConfirmingDelete = $state(false)
   /** What went wrong at the last export button pressed, shown above the sections. */
   let exportError: string | null = $state(null)
 
@@ -92,11 +93,20 @@
   }
 
   /** Add a section at the end with its title ready to type over. */
-  function addSection(): void {
-    change(0, async () => {
+  async function addSection(): Promise<void> {
+    await change(0, async () => {
       const id = await window.editor.sections.add(projectId, 'New section', null)
       newSectionId = id
     })
+    await revealLastSection()
+  }
+
+  /** Bring the end of the list into view, where new sections land. */
+  async function revealLastSection(): Promise<void> {
+    await tick()
+    document
+      .querySelector('.sections__slot:last-child')
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }
 
   /** Rename the section, keeping its notes (not shown for now). */
@@ -215,6 +225,10 @@
     }
 
     await refresh()
+
+    if (!pickingFor) {
+      await revealLastSection()
+    }
   }
 
   async function deleteProject(): Promise<void> {
@@ -339,38 +353,130 @@
   </div>
 {:else if project}
   <section class="page">
-    <header class="page__header project-header">
-      <div class="project-header__main">
-        <nav class="page__crumbs" aria-label="Breadcrumb">
-          <a href="#projects" onclick={(event) => (event.preventDefault(), onBack())}>Projects</a>
-          <span aria-hidden="true">›</span>
-        </nav>
-        <h1 class="page__title">
-          <InlineTitle value={project.title} label="project title" onSave={renameProject} />
-        </h1>
-        <p class="page__lede project-header__lede">
-          {project.sections.length === 1 ? '1 section' : `${project.sections.length} sections`}
-          {#if totalMs > 0}· {formatDuration(totalMs)}{/if}
-          {#if exportSummary}· {exportSummary}{/if}
-          {#if exportStatus?.latest && exportStatus.isOutOfDate && !exportStatus.progress && !exportStatus.blocker}
-            <span class="project-header__stale">· out of date</span>
-          {/if}
-        </p>
-      </div>
-      {#if exportStatus}
-        <div class="project-header__tools">
-          <FrameControls {projectId} status={exportStatus} onChanged={refresh} />
-          <span class="project-header__divider" aria-hidden="true"></span>
-          <ExportControls
-            {projectId}
-            projectTitle={project.title}
-            status={exportStatus}
-            bind:error={exportError}
-            onChanged={refresh}
-          />
+    <header class="project-header">
+      <div class="project-header__top">
+        <div class="project-header__main">
+          <nav class="page__crumbs" aria-label="Breadcrumb">
+            <a href="#projects" onclick={(event) => (event.preventDefault(), onBack())}>Projects</a>
+            <span aria-hidden="true">›</span>
+          </nav>
+          <h1 class="page__title">
+            <InlineTitle value={project.title} label="project title" onSave={renameProject} />
+          </h1>
+          <p class="page__lede project-header__lede">
+            {project.sections.length === 1 ? '1 section' : `${project.sections.length} sections`}
+            {#if totalMs > 0}· {formatDuration(totalMs)}{/if}
+            {#if exportSummary}· {exportSummary}{/if}
+            {#if exportStatus?.latest && exportStatus.isOutOfDate && !exportStatus.progress && !exportStatus.blocker}
+              <span class="project-header__stale">· out of date</span>
+            {/if}
+          </p>
         </div>
-      {/if}
+        <button
+          class="btn btn--ghost btn--icon btn--s project-header__delete"
+          type="button"
+          popovertarget="delete-project"
+          aria-label="Delete this project"
+          title="Delete this project"
+          style="anchor-name: --delete-project"
+        >
+          <Icon name="trash" />
+        </button>
+        <div
+          class="menu delete-confirm"
+          id="delete-project"
+          popover
+          role="alertdialog"
+          aria-labelledby="delete-project-title"
+          aria-describedby="delete-project-text"
+          style="position-anchor: --delete-project"
+        >
+          <p class="delete-confirm__title" id="delete-project-title">Delete this project?</p>
+          <p class="delete-confirm__text" id="delete-project-text">
+            “{project.title}” and its {project.sections.length === 1
+              ? 'section'
+              : `${project.sections.length} sections`} go with it. The files stay in the library and on
+            disk. This can’t be undone.
+          </p>
+          <div class="cluster cluster--end">
+            <!-- Focus lands on the safe choice each time the drop-down opens. -->
+            <!-- svelte-ignore a11y_autofocus -->
+            <button
+              class="btn btn--ghost btn--s"
+              type="button"
+              popovertarget="delete-project"
+              popovertargetaction="hide"
+              autofocus
+            >
+              Keep it
+            </button>
+            <button
+              class="btn btn--solid btn--s"
+              type="button"
+              data-intent="danger"
+              onclick={deleteProject}
+            >
+              Delete project
+            </button>
+          </div>
+        </div>
+      </div>
     </header>
+
+    <div class="project-bar">
+      <div class="project-bar__inner">
+        <button
+          class="btn btn--outline btn--s"
+          type="button"
+          popovertarget="add-menu"
+          style="anchor-name: --add-menu"
+        >
+          <Icon name="plus" />
+          Add section
+          <Icon name="chevron" />
+        </button>
+        <div
+          class="menu add-menu"
+          id="add-menu"
+          popover
+          style="position-anchor: --add-menu; position-area: bottom span-right"
+        >
+          <button
+            class="menu__item add-menu__item"
+            type="button"
+            onclick={(event) => fromMenu(event, addSection)}
+          >
+            <span class="add-menu__label">Empty section</span>
+            <span class="add-menu__text">Name it now, give it a file later</span>
+          </button>
+          <button
+            class="menu__item add-menu__item"
+            type="button"
+            onclick={(event) => fromMenu(event, () => openLibrary(null))}
+          >
+            <span class="add-menu__label">From files…</span>
+            <span class="add-menu__text">Each file you pick becomes a section</span>
+          </button>
+        </div>
+        {#if exportStatus}
+          <div class="project-bar__export">
+            <FrameControls {projectId} status={exportStatus} onChanged={refresh} />
+            <span class="project-bar__divider" aria-hidden="true"></span>
+            <ExportControls
+              {projectId}
+              projectTitle={project.title}
+              status={exportStatus}
+              bind:error={exportError}
+              onChanged={refresh}
+            />
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    {#if messages[0]}
+      <p class="text-xs" data-intent="danger">{messages[0]}</p>
+    {/if}
 
     {#if exportStatus}
       <FrameChoice
@@ -528,47 +634,18 @@
             a wrap-up. Add the sections first and give them files later, or start from files you
             already have and each becomes a section.
           </p>
+          <div class="cluster">
+            <button class="btn btn--solid" type="button" onclick={addSection}>
+              Add a section
+            </button>
+            <button class="btn btn--outline" type="button" onclick={() => openLibrary(null)}>
+              Start from files…
+            </button>
+          </div>
         </div>
       {/each}
     </div>
-
-    {#if messages[0]}
-      <p class="text-xs" data-intent="danger">{messages[0]}</p>
-    {/if}
-
-    <div class="cluster cluster--between">
-      <div class="cluster">
-        <button class="btn btn--solid" type="button" onclick={addSection}>Add a section</button>
-        <button class="btn btn--outline" type="button" onclick={() => openLibrary(null)}>
-          New sections from files…
-        </button>
-      </div>
-      <button
-        class="btn btn--ghost btn--s"
-        type="button"
-        data-intent="danger"
-        onclick={() => (isConfirmingDelete = true)}
-      >
-        Delete this project
-      </button>
-    </div>
   </section>
-
-  <Dialog
-    bind:open={isConfirmingDelete}
-    title="Delete {project.title}?"
-    lede="Every section goes with it."
-  >
-    <p>The files stay in the library and where they are on disk. This cannot be undone.</p>
-    {#snippet footer()}
-      <button class="btn btn--ghost" type="button" onclick={() => (isConfirmingDelete = false)}>
-        Keep it
-      </button>
-      <button class="btn btn--solid" type="button" data-intent="danger" onclick={deleteProject}>
-        Delete it
-      </button>
-    {/snippet}
-  </Dialog>
 
   <LibraryPicker
     bind:open={isPickingFromLibrary}
@@ -579,12 +656,41 @@
 {/if}
 
 <style>
-  .project-header {
-    align-items: flex-end;
+  .project-header__top {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
   }
 
   .project-header__main {
+    flex: 1;
     min-width: 0;
+  }
+
+  .project-header__delete {
+    margin-top: 22px;
+    color: var(--text-secondary);
+  }
+
+  .project-header__delete:hover,
+  .project-header__delete:popover-open,
+  .project-header__delete:has(+ :popover-open) {
+    color: var(--danger);
+  }
+
+  .delete-confirm {
+    width: 280px;
+    padding: 12px;
+  }
+
+  .delete-confirm__title {
+    font-weight: 600;
+  }
+
+  .delete-confirm__text {
+    margin: 4px 0 12px;
+    color: var(--text-secondary);
+    font-size: 12px;
   }
 
   .project-header__lede {
@@ -596,17 +702,79 @@
     color: var(--warning);
   }
 
-  .project-header__tools {
+  /*
+   * The action bar sticks just under the app bar (44px), bleeding to the
+   * edges of the page's padding so sections scroll cleanly beneath it. It
+   * only draws its rule once it's stuck over the list.
+   */
+  .project-bar {
+    position: sticky;
+    top: 44px;
+    z-index: 5;
+    margin: -6px -20px 0;
+    container-type: scroll-state;
+  }
+
+  .project-bar__inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 20px;
+    border-bottom: 1px solid transparent;
+    transition:
+      background-color 0.15s,
+      border-color 0.15s;
+  }
+
+  @container scroll-state(stuck: top) {
+    .project-bar__inner {
+      background: color-mix(in srgb, var(--bg) 85%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom-color: var(--border);
+    }
+  }
+
+  .project-bar__inner > .btn :global(.icon:last-child) {
+    width: 0.9em;
+    height: 0.9em;
+    margin-right: -2px;
+    color: var(--text-secondary);
+  }
+
+  .project-bar__export {
     display: flex;
     align-items: center;
     gap: 6px;
   }
 
-  .project-header__divider {
+  .project-bar__divider {
     width: 1px;
     height: 18px;
     margin: 0 4px;
     background: var(--border);
+  }
+
+  .add-menu {
+    width: 260px;
+  }
+
+  .add-menu__item {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    height: auto;
+    padding: 6px 10px;
+  }
+
+  .add-menu__label {
+    font-weight: 500;
+  }
+
+  .add-menu__text {
+    color: var(--text-secondary);
+    font-size: 12px;
   }
 
   .sections {
