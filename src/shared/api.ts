@@ -118,6 +118,8 @@ export interface FrameInfo {
   status: 'pending' | 'automatic' | 'chosen' | 'needs-choice'
   /** e.g. `16:9`; null unless automatic or chosen. */
   label: string | null
+  /** The frame's shape, as `label` names it; null unless automatic or chosen. */
+  ratio: { width: number; height: number } | null
   /** Sections grouped by their file's shape. */
   groups: { label: string; sectionIds: number[] }[]
   /** Shapes to offer when a choice is needed. */

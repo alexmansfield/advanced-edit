@@ -79,6 +79,7 @@ export function presentFrame(decision: FrameDecision): Omit<FrameInfo, 'fit'> {
   return {
     status: decision.status,
     label: decision.ratio ? ratioLabel(decision.ratio) : null,
+    ratio: decision.ratio,
     groups: decision.groups.map((group) => ({
       label: ratioLabel(group.ratio),
       sectionIds: group.sectionIds

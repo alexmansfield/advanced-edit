@@ -1,9 +1,11 @@
 <!--
   One project: its sections in order, each with its file (or waiting for
-  one). The header is the title block (crumbs, title, a summary line and a
-  trash button whose drop-down asks before deleting the project), then an action bar that sticks under the
-  app bar so it stays in reach however long the list grows: adding sections
-  on the left, the frame and export on the right. Frame and export trouble
+  one). The header is the title block (crumbs, title and a summary line),
+  with a "more" menu at its right (the last export, Show in Finder and
+  Delete), then an action bar that sticks under the app bar so it stays in
+  reach however long the list grows: adding sections on the left; on the
+  right the frame, Preview (the project played live from its edits) and
+  Export. Frame and export trouble
   comes down above the sections only when something needs a decision or went
   wrong. Titles are edited where they stand; a
   section is reordered by its drag handle (or the arrow keys on it), and
@@ -22,6 +24,8 @@
   import Icon from '../components/Icon.svelte'
   import InlineTitle from '../components/InlineTitle.svelte'
   import LibraryPicker from '../components/LibraryPicker.svelte'
+  import PreviewButton from '../components/PreviewButton.svelte'
+  import ProjectMenu from '../components/ProjectMenu.svelte'
   import SectionEditor from '../components/SectionEditor.svelte'
   import { formatClock, formatDuration, formatRelative } from '../format'
 
@@ -372,54 +376,18 @@
             {/if}
           </p>
         </div>
-        <button
-          class="btn btn--ghost btn--icon btn--s project-header__delete"
-          type="button"
-          popovertarget="delete-project"
-          aria-label="Delete this project"
-          title="Delete this project"
-          style="anchor-name: --delete-project"
-        >
-          <Icon name="trash" />
-        </button>
-        <div
-          class="menu delete-confirm"
-          id="delete-project"
-          popover
-          role="alertdialog"
-          aria-labelledby="delete-project-title"
-          aria-describedby="delete-project-text"
-          style="position-anchor: --delete-project"
-        >
-          <p class="delete-confirm__title" id="delete-project-title">Delete this project?</p>
-          <p class="delete-confirm__text" id="delete-project-text">
-            “{project.title}” and its {project.sections.length === 1
-              ? 'section'
-              : `${project.sections.length} sections`} go with it. The files stay in the library and on
-            disk. This can’t be undone.
-          </p>
-          <div class="cluster cluster--end">
-            <!-- Focus lands on the safe choice each time the drop-down opens. -->
-            <!-- svelte-ignore a11y_autofocus -->
-            <button
-              class="btn btn--ghost btn--s"
-              type="button"
-              popovertarget="delete-project"
-              popovertargetaction="hide"
-              autofocus
-            >
-              Keep it
-            </button>
-            <button
-              class="btn btn--solid btn--s"
-              type="button"
-              data-intent="danger"
-              onclick={deleteProject}
-            >
-              Delete project
-            </button>
+        {#if exportStatus}
+          <div class="project-header__menu">
+            <ProjectMenu
+              {projectId}
+              projectTitle={project.title}
+              sectionCount={project.sections.length}
+              status={exportStatus}
+              bind:error={exportError}
+              onDelete={deleteProject}
+            />
           </div>
-        </div>
+        {/if}
       </div>
     </header>
 
@@ -462,9 +430,9 @@
           <div class="project-bar__export">
             <FrameControls {projectId} status={exportStatus} onChanged={refresh} />
             <span class="project-bar__divider" aria-hidden="true"></span>
+            <PreviewButton {project} status={exportStatus} />
             <ExportControls
               {projectId}
-              projectTitle={project.title}
               status={exportStatus}
               bind:error={exportError}
               onChanged={refresh}
@@ -667,30 +635,10 @@
     min-width: 0;
   }
 
-  .project-header__delete {
+  /* Level with the title, below the crumbs; its icon's edge in line with Export's. */
+  .project-header__menu {
     margin-top: 22px;
-    color: var(--text-secondary);
-  }
-
-  .project-header__delete:hover,
-  .project-header__delete:popover-open,
-  .project-header__delete:has(+ :popover-open) {
-    color: var(--danger);
-  }
-
-  .delete-confirm {
-    width: 280px;
-    padding: 12px;
-  }
-
-  .delete-confirm__title {
-    font-weight: 600;
-  }
-
-  .delete-confirm__text {
-    margin: 4px 0 12px;
-    color: var(--text-secondary);
-    font-size: 12px;
+    margin-right: -6px;
   }
 
   .project-header__lede {

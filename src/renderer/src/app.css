@@ -59,6 +59,8 @@ h4 {
   --surface: #ffffff;
   --surface-sunken: #f0f0f3;
   --border: #e2e2e7;
+  /* Edges that must hold their own against the page, like outline buttons. */
+  --border-strong: #d1d1d6;
   --text: #1d1d1f;
   --text-secondary: #6e6e73;
   --accent: #0a66d8;
@@ -81,6 +83,7 @@ h4 {
     --surface: #2c2c2e;
     --surface-sunken: #242426;
     --border: #3a3a3c;
+    --border-strong: #4a4a4d;
     --text: #f5f5f7;
     --text-secondary: #a1a1a6;
     --accent: #3b8cff;
@@ -281,7 +284,7 @@ p[data-intent='warning'] {
   background: var(--danger);
 }
 .btn--outline {
-  border-color: var(--border);
+  border-color: var(--border-strong);
   background: var(--surface);
 }
 .btn--outline:not(:disabled):hover,
@@ -607,6 +610,34 @@ p[data-intent='warning'] {
 }
 .dialog__header {
   padding: 18px 20px 0;
+}
+.dialog__header--actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.dialog__heading {
+  flex: 1;
+  min-width: 0;
+}
+.dialog__header--actions .dialog__title,
+.dialog__header--actions .dialog__lede {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dialog__header--actions .dialog__lede {
+  margin-top: 2px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.dialog__actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
 }
 .dialog__title {
   margin: 0;
