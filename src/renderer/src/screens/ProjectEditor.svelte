@@ -1,6 +1,8 @@
 <!--
-  One project: its export and frame, then its sections in order, each with
-  its file (or waiting for one). Titles are edited where they stand; a
+  One project: its sections in order, each with its file (or waiting for
+  one). The export and frame are a small toolbar in the header, since they're
+  done now and then rather than worked on; they only come down above the
+  sections when something needs a decision or went wrong. Titles are edited where they stand; a
   section is reordered by its drag handle (or the arrow keys on it), and
   opened up to see its file's details and play, trim and cut it in place.
   Every file comes from the library picker, which also adds new files.
@@ -11,13 +13,15 @@
   import { ratioLabel } from '../../../shared/aspect-ratio'
   import { keptDuration } from '../../../shared/cuts'
   import Dialog from '../components/Dialog.svelte'
-  import ExportCard from '../components/ExportCard.svelte'
-  import FrameCard from '../components/FrameCard.svelte'
+  import ExportControls from '../components/ExportControls.svelte'
+  import ExportNotices from '../components/ExportNotices.svelte'
+  import FrameChoice from '../components/FrameChoice.svelte'
+  import FrameControls from '../components/FrameControls.svelte'
   import Icon from '../components/Icon.svelte'
   import InlineTitle from '../components/InlineTitle.svelte'
   import LibraryPicker from '../components/LibraryPicker.svelte'
   import SectionEditor from '../components/SectionEditor.svelte'
-  import { formatClock, formatDuration } from '../format'
+  import { formatClock, formatDuration, formatRelative } from '../format'
 
   interface Props {
     projectId: number
@@ -36,6 +40,8 @@
   /** The section just added, whose title opens ready to type over. */
   let newSectionId: number | null = $state(null)
   let isConfirmingDelete = $state(false)
+  /** What went wrong at the last export button pressed, shown above the sections. */
+  let exportError: string | null = $state(null)
 
   let isPickingFromLibrary = $state(false)
   let pickingFor: Section | null = $state(null)
@@ -216,6 +222,40 @@
     onBack()
   }
 
+  /** The whole project's length in the export, counting only sections with a file. */
+  const totalMs = $derived(
+    (project as Project | null)?.sections.reduce(
+      (total, { file, trimStartMs, trimEndMs, cuts }) =>
+        file === null ? total : total + keptDuration(file.durationMs, trimStartMs, trimEndMs, cuts),
+      0
+    ) ?? 0
+  )
+
+  /** Where the export stands, in a few words for under the title. */
+  const exportSummary = $derived.by(() => {
+    const status = exportStatus as ExportStatus | null
+
+    if (!status) {
+      return ''
+    }
+
+    const { progress, latest, blocker } = status
+
+    if (progress) {
+      return progress.stage === 'queued'
+        ? 'Waiting for another export to finish…'
+        : progress.stage === 'joining'
+          ? 'Exporting: joining the sections…'
+          : `Exporting: preparing section ${progress.part} of ${progress.partCount}…`
+    }
+
+    if (blocker) {
+      return blocker
+    }
+
+    return latest?.finishedAt ? `Exported ${formatRelative(latest.finishedAt)}` : 'Not exported yet'
+  })
+
   /** How long the section runs in the export, after its trim and cuts. */
   function lengthOf(section: Section): string | null {
     const file = section.file
@@ -299,8 +339,8 @@
   </div>
 {:else if project}
   <section class="page">
-    <header class="page__header">
-      <div>
+    <header class="page__header project-header">
+      <div class="project-header__main">
         <nav class="page__crumbs" aria-label="Breadcrumb">
           <a href="#projects" onclick={(event) => (event.preventDefault(), onBack())}>Projects</a>
           <span aria-hidden="true">›</span>
@@ -308,17 +348,38 @@
         <h1 class="page__title">
           <InlineTitle value={project.title} label="project title" onSave={renameProject} />
         </h1>
+        <p class="page__lede project-header__lede">
+          {project.sections.length === 1 ? '1 section' : `${project.sections.length} sections`}
+          {#if totalMs > 0}· {formatDuration(totalMs)}{/if}
+          {#if exportSummary}· {exportSummary}{/if}
+          {#if exportStatus?.latest && exportStatus.isOutOfDate && !exportStatus.progress && !exportStatus.blocker}
+            <span class="project-header__stale">· out of date</span>
+          {/if}
+        </p>
       </div>
+      {#if exportStatus}
+        <div class="project-header__tools">
+          <FrameControls {projectId} status={exportStatus} onChanged={refresh} />
+          <span class="project-header__divider" aria-hidden="true"></span>
+          <ExportControls
+            {projectId}
+            projectTitle={project.title}
+            status={exportStatus}
+            bind:error={exportError}
+            onChanged={refresh}
+          />
+        </div>
+      {/if}
     </header>
 
     {#if exportStatus}
-      <ExportCard {projectId} status={exportStatus} onChanged={refresh} />
-      <FrameCard
+      <FrameChoice
         {projectId}
         status={exportStatus}
         sections={project.sections}
         onChanged={refresh}
       />
+      <ExportNotices status={exportStatus} error={exportError} />
     {/if}
 
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -518,6 +579,36 @@
 {/if}
 
 <style>
+  .project-header {
+    align-items: flex-end;
+  }
+
+  .project-header__main {
+    min-width: 0;
+  }
+
+  .project-header__lede {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .project-header__stale {
+    color: var(--warning);
+  }
+
+  .project-header__tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .project-header__divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--border);
+  }
+
   .sections {
     display: grid;
     gap: 16px;
