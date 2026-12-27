@@ -175,6 +175,14 @@ a:hover {
   display: grid;
   gap: 16px;
 }
+/* A screen that fills the window below the bar and scrolls inside itself. */
+.app__main--workspace {
+  display: block;
+  max-width: none;
+  height: calc(100vh - 44px);
+  padding: 0;
+  overflow: hidden;
+}
 
 /* Layout helpers */
 .stack {

@@ -39,7 +39,7 @@
   </nav>
 </header>
 
-<main class="app__main">
+<main class="app__main" class:app__main--workspace={screen.name === 'project'}>
   {#key visit}
     {#if screen.name === 'projects'}
       <Projects onOpen={(id) => go({ name: 'project', id })} />

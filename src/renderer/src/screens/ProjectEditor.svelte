@@ -1,15 +1,13 @@
 <!--
-  One project: its sections in order, each with its file (or waiting for
-  one). The header is the title block (crumbs, title and a summary line),
-  with a "more" menu at its right (the last export, Show in Finder and
-  Delete), then an action bar that sticks under the app bar so it stays in
-  reach however long the list grows: adding sections on the left; on the
-  right the frame, Preview (the project played live from its edits) and
-  Export. Frame and export trouble
-  comes down above the sections only when something needs a decision or went
-  wrong. Titles are edited where they stand; a
-  section is reordered by its drag handle (or the arrow keys on it), and
-  opened up to see its file's details and play, trim and cut it in place.
+  One project, filling the window. Along the top: the title and a summary
+  line, then the frame, Preview (the project played live from its edits),
+  Export and a "more" menu (the last export, Show in Finder and Delete).
+  On the left, the sections in order: click one to work on it, drag its
+  handle (or use the arrow keys on it) to move it. The rest is the selected
+  section: the video as big as fits, with its timeline along the bottom.
+  In a narrow window the sections tuck away behind a button.
+  Frame and export trouble comes down under the top row only when something
+  needs a decision or went wrong.
   Every file comes from the library picker, which also adds new files.
 -->
 <script lang="ts">
@@ -39,10 +37,19 @@
   let project: Project | null = $state(null)
   let exportStatus: ExportStatus | null = $state(null)
   let loadError: string | null = $state(null)
-  /** A message to show beside one section, or (key 0) under the list. */
+  /** A message to show beside one section, or (key 0) above the list. */
   let messages: Record<number, string> = $state({})
-  /** The section opened up to play, trim and cut; one at a time. */
-  let openId: number | null = $state(null)
+  /** The section picked in the list; until one is, or once it's gone, the first shows. */
+  let selectedId: number | null = $state(null)
+  const selected = $derived.by(() => {
+    const sections = (project as Project | null)?.sections ?? []
+
+    return sections.find((section) => section.id === selectedId) ?? sections[0] ?? null
+  })
+  /** Whether the sections are out, in a window too narrow to always show them. */
+  let isNavOpen = $state(false)
+  /** Whether the list of trims and cuts is open, kept from section to section. */
+  let showRemovals = $state(false)
   /** The section just added, whose title opens ready to type over. */
   let newSectionId: number | null = $state(null)
   /** What went wrong at the last export button pressed, shown above the sections. */
@@ -100,22 +107,45 @@
   async function addSection(): Promise<void> {
     await change(0, async () => {
       const id = await window.editor.sections.add(projectId, 'New section', null)
+      select(id)
       newSectionId = id
     })
-    await revealLastSection()
+    await revealSelected()
   }
 
-  /** Bring the end of the list into view, where new sections land. */
-  async function revealLastSection(): Promise<void> {
+  /** Show a section on the right, putting the list away if it was over it. */
+  function select(id: number): void {
+    selectedId = id
+    newSectionId = null
+    isNavOpen = false
+  }
+
+  /** A clicked row gives up focus, so Space goes on to play the section. */
+  function onRowClick(event: MouseEvent, section: Section): void {
+    select(section.id)
+
+    if (event.detail > 0) {
+      ;(event.currentTarget as HTMLElement).blur()
+    }
+  }
+
+  async function revealSelected(): Promise<void> {
     await tick()
     document
-      .querySelector('.sections__slot:last-child')
+      .querySelector('.sections__row--selected')
       ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }
+
+  function onWindowKey(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      isNavOpen = false
+    }
   }
 
   /** Rename the section, keeping its notes (not shown for now). */
   async function renameSection(section: Section, title: string): Promise<void> {
     await window.editor.sections.update(section.id, title, section.notes)
+    newSectionId = null
     await refresh()
   }
 
@@ -138,16 +168,16 @@
   }
 
   function onHandleDragStart(event: DragEvent, section: Section): void {
-    const card = (event.currentTarget as HTMLElement).closest<HTMLElement>('.card')
+    const row = (event.currentTarget as HTMLElement).closest<HTMLElement>('.sections__row')
 
-    if (!event.dataTransfer || !card) {
+    if (!event.dataTransfer || !row) {
       return
     }
 
-    const box = card.getBoundingClientRect()
+    const box = row.getBoundingClientRect()
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('application/x-section', String(section.id))
-    event.dataTransfer.setDragImage(card, event.clientX - box.left, event.clientY - box.top)
+    event.dataTransfer.setDragImage(row, event.clientX - box.left, event.clientY - box.top)
     draggingId = section.id
   }
 
@@ -206,6 +236,12 @@
 
   function removeSection(section: Section): void {
     if (confirm(`Delete “${section.title}”? Its file stays in the library and on disk.`)) {
+      // Stay near where it was, rather than jumping back to the first.
+      if (project && selected?.id === section.id) {
+        const index = project.sections.findIndex(({ id }) => id === section.id)
+        selectedId = (project.sections[index + 1] ?? project.sections[index - 1])?.id ?? null
+      }
+
       change(section.id, () => window.editor.sections.remove(section.id))
     }
   }
@@ -224,14 +260,19 @@
   async function pickFromLibrary(ids: number[]): Promise<void> {
     if (pickingFor) {
       await window.editor.sections.useFile(pickingFor.id, ids[0])
-    } else {
-      await window.editor.sections.addFromLibrary(projectId, ids)
+      await refresh()
+
+      return
     }
 
+    const before = new Set(project?.sections.map((section) => section.id))
+    await window.editor.sections.addFromLibrary(projectId, ids)
     await refresh()
+    const firstAdded = project?.sections.find((section) => !before.has(section.id))
 
-    if (!pickingFor) {
-      await revealLastSection()
+    if (firstAdded) {
+      select(firstAdded.id)
+      await revealSelected()
     }
   }
 
@@ -350,160 +391,177 @@
   refresh()
 </script>
 
+<svelte:window onkeydown={onWindowKey} />
+
 {#if loadError}
   <div class="empty-state">
     <div class="empty-state__title">{loadError}</div>
     <button class="btn btn--outline" type="button" onclick={onBack}>Back to projects</button>
   </div>
 {:else if project}
-  <section class="page">
+  <div class="workspace">
     <header class="project-header">
-      <div class="project-header__top">
-        <div class="project-header__main">
-          <nav class="page__crumbs" aria-label="Breadcrumb">
+      <button
+        class="btn btn--outline btn--s project-header__nav"
+        type="button"
+        aria-expanded={isNavOpen}
+        aria-controls="sections-nav"
+        onclick={() => (isNavOpen = !isNavOpen)}
+      >
+        Sections
+      </button>
+      <div class="project-header__main">
+        <div class="project-header__line">
+          <nav class="project-header__crumbs" aria-label="Breadcrumb">
             <a href="#projects" onclick={(event) => (event.preventDefault(), onBack())}>Projects</a>
             <span aria-hidden="true">›</span>
           </nav>
-          <h1 class="page__title">
+          <h1 class="project-header__title">
             <InlineTitle value={project.title} label="project title" onSave={renameProject} />
           </h1>
-          <p class="page__lede project-header__lede">
-            {project.sections.length === 1 ? '1 section' : `${project.sections.length} sections`}
-            {#if totalMs > 0}· {formatDuration(totalMs)}{/if}
-            {#if exportSummary}· {exportSummary}{/if}
-            {#if exportStatus?.latest && exportStatus.isOutOfDate && !exportStatus.progress && !exportStatus.blocker}
-              <span class="project-header__stale">· out of date</span>
-            {/if}
-          </p>
         </div>
-        {#if exportStatus}
-          <div class="project-header__menu">
-            <ProjectMenu
-              {projectId}
-              projectTitle={project.title}
-              sectionCount={project.sections.length}
-              status={exportStatus}
-              bind:error={exportError}
-              onDelete={deleteProject}
-            />
-          </div>
-        {/if}
+        <p class="project-header__lede">
+          {project.sections.length === 1 ? '1 section' : `${project.sections.length} sections`}
+          {#if totalMs > 0}· {formatDuration(totalMs)}{/if}
+          {#if exportSummary}· {exportSummary}{/if}
+          {#if exportStatus?.latest && exportStatus.isOutOfDate && !exportStatus.progress && !exportStatus.blocker}
+            <span class="project-header__stale">· out of date</span>
+          {/if}
+        </p>
       </div>
+      {#if exportStatus}
+        <div class="project-header__actions">
+          <FrameControls {projectId} status={exportStatus} onChanged={refresh} />
+          <span class="project-header__divider" aria-hidden="true"></span>
+          <PreviewButton {project} status={exportStatus} />
+          <ExportControls
+            {projectId}
+            status={exportStatus}
+            bind:error={exportError}
+            onChanged={refresh}
+          />
+          <ProjectMenu
+            {projectId}
+            projectTitle={project.title}
+            sectionCount={project.sections.length}
+            status={exportStatus}
+            bind:error={exportError}
+            onDelete={deleteProject}
+          />
+        </div>
+      {/if}
     </header>
 
-    <div class="project-bar">
-      <div class="project-bar__inner">
-        <button
-          class="btn btn--outline btn--s"
-          type="button"
-          popovertarget="add-menu"
-          style="anchor-name: --add-menu"
-        >
-          <Icon name="plus" />
-          Add section
-          <Icon name="chevron" />
-        </button>
-        <div
-          class="menu add-menu"
-          id="add-menu"
-          popover
-          style="position-anchor: --add-menu; position-area: bottom span-right"
-        >
-          <button
-            class="menu__item add-menu__item"
-            type="button"
-            onclick={(event) => fromMenu(event, addSection)}
-          >
-            <span class="add-menu__label">Empty section</span>
-            <span class="add-menu__text">Name it now, give it a file later</span>
-          </button>
-          <button
-            class="menu__item add-menu__item"
-            type="button"
-            onclick={(event) => fromMenu(event, () => openLibrary(null))}
-          >
-            <span class="add-menu__label">From files…</span>
-            <span class="add-menu__text">Each file you pick becomes a section</span>
-          </button>
-        </div>
-        {#if exportStatus}
-          <div class="project-bar__export">
-            <FrameControls {projectId} status={exportStatus} onChanged={refresh} />
-            <span class="project-bar__divider" aria-hidden="true"></span>
-            <PreviewButton {project} status={exportStatus} />
-            <ExportControls
-              {projectId}
-              status={exportStatus}
-              bind:error={exportError}
-              onChanged={refresh}
-            />
-          </div>
-        {/if}
-      </div>
-    </div>
-
-    {#if messages[0]}
-      <p class="text-xs" data-intent="danger">{messages[0]}</p>
-    {/if}
-
     {#if exportStatus}
-      <FrameChoice
-        {projectId}
-        status={exportStatus}
-        sections={project.sections}
-        onChanged={refresh}
-      />
-      <ExportNotices status={exportStatus} error={exportError} />
+      <div class="workspace__notices">
+        <FrameChoice
+          {projectId}
+          status={exportStatus}
+          sections={project.sections}
+          onChanged={refresh}
+        />
+        <ExportNotices status={exportStatus} error={exportError} />
+      </div>
     {/if}
 
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="sections" ondragover={onListDragOver} ondrop={onListDrop}>
-      {#each project.sections as section, index (section.id)}
-        {@const file = section.file}
-        {@const canOpen = file !== null && file.status !== 'missing'}
-        {@const isOpen = canOpen && openId === section.id}
-        <div
-          class="sections__slot"
-          class:sections__slot--drop-before={shownGap === index}
-          class:sections__slot--drop-after={shownGap === project.sections.length &&
-            index === project.sections.length - 1}
-          data-index={index}
-        >
-          <section class="card" class:sections__card--dragging={draggingId === section.id}>
-            <div class="card__header sections__header">
-              <button
-                class="sections__handle"
-                type="button"
-                draggable="true"
-                data-handle={section.id}
-                aria-label="Move {section.title}. Up and down arrows move it."
-                title="Drag to reorder"
-                ondragstart={(event) => onHandleDragStart(event, section)}
-                ondragend={endDrag}
-                onkeydown={(event) => onHandleKey(event, section, index)}
+    <div class="workspace__columns">
+      <nav
+        class="sections"
+        class:sections--open={isNavOpen}
+        id="sections-nav"
+        aria-label="Sections"
+      >
+        <div class="sections__top">
+          <h2 class="sections__heading">Sections</h2>
+          <button
+            class="btn btn--ghost btn--s"
+            type="button"
+            popovertarget="add-menu"
+            style="anchor-name: --add-menu"
+          >
+            <Icon name="plus" />
+            Add
+            <Icon name="chevron" />
+          </button>
+          <div
+            class="menu add-menu"
+            id="add-menu"
+            popover
+            style="position-anchor: --add-menu; position-area: bottom span-right"
+          >
+            <button
+              class="menu__item add-menu__item"
+              type="button"
+              onclick={(event) => fromMenu(event, addSection)}
+            >
+              <span class="add-menu__label">Empty section</span>
+              <span class="add-menu__text">Name it now, give it a file later</span>
+            </button>
+            <button
+              class="menu__item add-menu__item"
+              type="button"
+              onclick={(event) => fromMenu(event, () => openLibrary(null))}
+            >
+              <span class="add-menu__label">From files…</span>
+              <span class="add-menu__text">Each file you pick becomes a section</span>
+            </button>
+          </div>
+        </div>
+        {#if messages[0]}
+          <p class="sections__message text-xs" data-intent="danger">{messages[0]}</p>
+        {/if}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <ol class="sections__list" ondragover={onListDragOver} ondrop={onListDrop}>
+          {#each project.sections as section, index (section.id)}
+            {@const file = section.file}
+            <li
+              class="sections__slot"
+              class:sections__slot--drop-before={shownGap === index}
+              class:sections__slot--drop-after={shownGap === project.sections.length &&
+                index === project.sections.length - 1}
+              data-index={index}
+            >
+              <div
+                class="sections__row"
+                class:sections__row--selected={selected?.id === section.id}
+                class:sections__row--dragging={draggingId === section.id}
               >
-                <Icon name="grip" />
-              </button>
-              <h2 class="card__title sections__title">
-                <span class="sections__number">{index + 1}.</span>
-                <InlineTitle
-                  value={section.title}
-                  label="section title"
-                  startEditing={newSectionId === section.id}
-                  onSave={(title) => renameSection(section, title)}
-                />
-              </h2>
-              {#if file?.status === 'missing'}
-                <span class="badge" data-intent="danger">File missing</span>
-              {:else if file?.status === 'changed'}
-                <span class="badge" data-intent="warning">File changed</span>
-              {/if}
-              {#if file !== null}
-                <span class="sections__length text-secondary" title="Length in the export">
-                  {lengthOf(section)}
-                </span>
-              {/if}
-              <div class="sections__controls">
+                <button
+                  class="sections__handle"
+                  type="button"
+                  draggable="true"
+                  data-handle={section.id}
+                  aria-label="Move {section.title}. Up and down arrows move it."
+                  title="Drag to reorder"
+                  ondragstart={(event) => onHandleDragStart(event, section)}
+                  ondragend={endDrag}
+                  onkeydown={(event) => onHandleKey(event, section, index)}
+                >
+                  <Icon name="grip" />
+                </button>
+                <button
+                  class="sections__pick"
+                  type="button"
+                  aria-current={selected?.id === section.id ? 'true' : undefined}
+                  onclick={(event) => onRowClick(event, section)}
+                >
+                  <span class="sections__title">
+                    <span class="sections__number">{index + 1}.</span>
+                    {section.title}
+                  </span>
+                  <span class="sections__meta">
+                    {#if file === null}
+                      No file yet
+                    {:else}
+                      <span title="Length in the export">{lengthOf(section)}</span>
+                      {#if file.status === 'missing'}
+                        <span class="badge" data-intent="danger">File missing</span>
+                      {:else if file.status === 'changed'}
+                        <span class="badge" data-intent="warning">File changed</span>
+                      {/if}
+                    {/if}
+                  </span>
+                </button>
                 <button
                   class="btn btn--ghost btn--icon btn--s"
                   type="button"
@@ -545,75 +603,87 @@
                     Delete this section
                   </button>
                 </div>
-                {#if canOpen}
-                  <button
-                    class="btn btn--ghost btn--icon btn--s sections__toggle"
-                    class:sections__toggle--open={isOpen}
-                    type="button"
-                    aria-expanded={isOpen}
-                    aria-label={isOpen
-                      ? 'Close the player'
-                      : 'Open the player to play, trim and cut'}
-                    title={isOpen ? 'Close the player' : 'Play, trim and cut'}
-                    onclick={() => (openId = isOpen ? null : section.id)}
-                  >
-                    <Icon name="chevron" />
-                  </button>
-                {/if}
               </div>
-            </div>
+              {#if messages[section.id]}
+                <p class="sections__message text-xs" data-intent="danger">{messages[section.id]}</p>
+              {/if}
+            </li>
+          {/each}
+        </ol>
+      </nav>
+      {#if isNavOpen}
+        <button
+          class="workspace__scrim"
+          type="button"
+          tabindex="-1"
+          aria-label="Hide the sections"
+          onclick={() => (isNavOpen = false)}
+        ></button>
+      {/if}
 
-            {#if file === null}
-              <div class="card__body cluster">
-                <span class="text-secondary">No file yet.</span>
-                <button
-                  class="btn btn--solid btn--s"
-                  type="button"
-                  onclick={() => openLibrary(section)}
-                >
-                  Choose a file…
-                </button>
-              </div>
-            {:else if file.status === 'missing'}
-              <div class="card__body">
-                <p class="text-xs" data-intent="danger">Not found at {file.path}</p>
-              </div>
-            {:else if isOpen}
-              <div class="card__body">
-                <div class="row__title">{file.filename}</div>
-                <div class="row__meta text-xs">{describe(section)}</div>
-                <div class="sections__editor">
-                  <SectionEditor {section} onSaved={refresh} />
-                </div>
-              </div>
+      <div class="stage">
+        <!-- A keyed list of one, so a title still being saved as its section goes
+             away is saved to that section, not to the one shown next. -->
+        {#each selected ? [selected] : [] as section (section.id)}
+          {@const file = section.file}
+          <header class="stage__header">
+            <h2 class="stage__title">
+              <InlineTitle
+                value={section.title}
+                label="section title"
+                startEditing={newSectionId === section.id}
+                onSave={(title) => renameSection(section, title)}
+              />
+            </h2>
+            {#if file !== null}
+              {@const details = `${file.filename} · ${describe(section)}`}
+              <p class="stage__details text-xs text-secondary" title={details}>{details}</p>
             {/if}
-            {#if messages[section.id]}
-              <div class="card__body">
-                <p class="text-xs" data-intent="danger">{messages[section.id]}</p>
-              </div>
-            {/if}
-          </section>
-        </div>
-      {:else}
-        <div class="empty-state">
-          <div class="empty-state__title">No sections yet</div>
-          <p class="empty-state__text">
-            Break the project into the parts people will record separately: an intro, each feature,
-            a wrap-up. Add the sections first and give them files later, or start from files you
-            already have and each becomes a section.
-          </p>
-          <div class="cluster">
-            <button class="btn btn--solid" type="button" onclick={addSection}>
-              Add a section
-            </button>
-            <button class="btn btn--outline" type="button" onclick={() => openLibrary(null)}>
-              Start from files…
-            </button>
+          </header>
+          {#if file === null}
+            <div class="empty-state stage__empty">
+              <div class="empty-state__title">No file yet</div>
+              <p class="empty-state__text">
+                Give this section a file to play, trim and cut it here.
+              </p>
+              <button class="btn btn--solid" type="button" onclick={() => openLibrary(section)}>
+                Choose a file…
+              </button>
+            </div>
+          {:else if file.status === 'missing'}
+            <div class="empty-state stage__empty">
+              <div class="empty-state__title">File missing</div>
+              <p class="empty-state__text stage__path">Not found at {file.path}</p>
+              <button class="btn btn--outline" type="button" onclick={() => openLibrary(section)}>
+                Replace file…
+              </button>
+            </div>
+          {:else}
+            <div class="stage__editor">
+              <SectionEditor {section} bind:showRemovals onSaved={refresh} />
+            </div>
+          {/if}
+        {:else}
+          <div class="empty-state stage__empty">
+            <div class="empty-state__title">No sections yet</div>
+            <p class="empty-state__text">
+              Break the project into the parts people will record separately: an intro, each
+              feature, a wrap-up. Add the sections first and give them files later, or start from
+              files you already have and each becomes a section.
+            </p>
+            <div class="cluster">
+              <button class="btn btn--solid" type="button" onclick={addSection}>
+                Add a section
+              </button>
+              <button class="btn btn--outline" type="button" onclick={() => openLibrary(null)}>
+                Start from files…
+              </button>
+            </div>
           </div>
-        </div>
-      {/each}
+        {/each}
+      </div>
     </div>
-  </section>
+  </div>
 
   <LibraryPicker
     bind:open={isPickingFromLibrary}
@@ -624,10 +694,19 @@
 {/if}
 
 <style>
-  .project-header__top {
+  .workspace {
     display: flex;
-    align-items: flex-start;
-    gap: 12px;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .project-header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
   }
 
   .project-header__main {
@@ -635,73 +714,119 @@
     min-width: 0;
   }
 
-  /* Level with the title, below the crumbs; its icon's edge in line with Export's. */
-  .project-header__menu {
-    margin-top: 22px;
-    margin-right: -6px;
+  .project-header__line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .project-header__crumbs {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    color: var(--text-secondary);
+  }
+
+  .project-header__crumbs a {
+    color: inherit;
+  }
+
+  .project-header__crumbs a:hover {
+    color: var(--text);
+  }
+
+  .project-header__title {
+    min-width: 0;
+    font-size: 15px;
+    font-weight: 600;
   }
 
   .project-header__lede {
-    font-size: 13px;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .project-header__stale {
     color: var(--warning);
   }
 
-  /*
-   * The action bar sticks just under the app bar (44px), bleeding to the
-   * edges of the page's padding so sections scroll cleanly beneath it. It
-   * only draws its rule once it's stuck over the list.
-   */
-  .project-bar {
-    position: sticky;
-    top: 44px;
-    z-index: 5;
-    margin: -6px -20px 0;
-    container-type: scroll-state;
+  .project-header__actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
   }
 
-  .project-bar__inner {
+  .project-header__divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--border);
+  }
+
+  /* Only there when the window is too narrow to keep the sections out. */
+  .project-header__nav {
+    display: none;
+  }
+
+  .workspace__notices {
+    display: grid;
+    flex: none;
+    gap: 8px;
+    max-height: 40vh;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    overflow-y: auto;
+  }
+
+  .workspace__notices:not(:has(*)) {
+    display: none;
+  }
+
+  .workspace__columns {
+    position: relative;
+    display: grid;
+    flex: 1;
+    grid-template-columns: 280px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .workspace__scrim {
+    display: none;
+  }
+
+  .sections {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
+    min-height: 0;
+    border-right: 1px solid var(--border);
+    background: var(--surface-sunken);
+  }
+
+  .sections__top {
+    display: flex;
+    flex: none;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 8px 20px;
-    border-bottom: 1px solid transparent;
-    transition:
-      background-color 0.15s,
-      border-color 0.15s;
+    padding: 8px 8px 4px 16px;
   }
 
-  @container scroll-state(stuck: top) {
-    .project-bar__inner {
-      background: color-mix(in srgb, var(--bg) 85%, transparent);
-      backdrop-filter: blur(12px);
-      border-bottom-color: var(--border);
-    }
-  }
-
-  .project-bar__inner > .btn :global(.icon:last-child) {
+  .sections__top > .btn :global(.icon:last-child) {
     width: 0.9em;
     height: 0.9em;
     margin-right: -2px;
     color: var(--text-secondary);
   }
 
-  .project-bar__export {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .project-bar__divider {
-    width: 1px;
-    height: 18px;
-    margin: 0 4px;
-    background: var(--border);
+  .sections__heading {
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
   }
 
   .add-menu {
@@ -725,63 +850,76 @@
     font-size: 12px;
   }
 
-  .sections {
+  .sections__list {
     display: grid;
-    gap: 16px;
+    flex: 1;
+    align-content: start;
+    gap: 4px;
+    min-height: 0;
+    padding: 4px 8px 16px;
+    overflow-y: auto;
   }
 
   /* Where a dragged section would land: a line in the gap above (or below the last). */
   .sections__slot {
     position: relative;
+    min-width: 0;
   }
 
   .sections__slot--drop-before::before,
   .sections__slot--drop-after::after {
     content: '';
     position: absolute;
-    left: 8px;
-    right: 8px;
+    z-index: 1;
+    left: 4px;
+    right: 4px;
     height: 4px;
     border-radius: 2px;
     background: var(--accent);
   }
 
   .sections__slot--drop-before::before {
-    top: -10px;
+    top: -4px;
   }
 
   .sections__slot--drop-after::after {
-    bottom: -10px;
+    bottom: -4px;
   }
 
-  .sections__card--dragging {
-    opacity: 0.4;
-  }
-
-  .sections__header {
-    flex-wrap: nowrap;
+  .sections__row {
+    display: flex;
     align-items: center;
-    gap: 6px;
-    padding-left: 6px;
+    gap: 2px;
+    padding: 0 4px 0 2px;
+    border-radius: var(--radius);
+  }
+
+  .sections__row:hover {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+  }
+
+  .sections__row--selected,
+  .sections__row--selected:hover {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+
+  .sections__row--dragging {
+    opacity: 0.4;
   }
 
   .sections__handle {
     display: grid;
     place-items: center;
-    width: 22px;
+    width: 20px;
     height: 28px;
     flex: none;
-    padding: 0;
-    border: 0;
     border-radius: 6px;
-    background: none;
     color: var(--text-secondary);
     font-size: 16px;
     cursor: grab;
   }
 
   .sections__handle:hover {
-    background: var(--surface-sunken);
     color: var(--text);
   }
 
@@ -789,47 +927,136 @@
     cursor: grabbing;
   }
 
-  .sections__handle:focus-visible {
+  .sections__handle:focus-visible,
+  .sections__pick:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 1px;
+    outline-offset: -1px;
+  }
+
+  .sections__pick {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 4px;
+    border-radius: 6px;
+    text-align: left;
   }
 
   .sections__title {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex: 1;
-    min-width: 0;
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 13px;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .sections__number {
-    flex: none;
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
   }
 
-  .sections__length {
-    flex: none;
-    font-size: 13px;
+  .sections__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
 
-  .sections__controls {
+  .sections__message {
+    padding: 4px 8px;
+  }
+
+  /* The selected section: its video takes whatever height the rest leaves. */
+  .stage {
     display: flex;
-    align-items: center;
-    gap: 2px;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    min-height: 0;
+    padding: 10px 16px 12px;
+    overflow-y: auto;
+  }
+
+  .stage__header {
+    display: flex;
     flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 24px;
   }
 
-  .sections__toggle :global(.icon) {
-    transition: transform 0.15s;
+  /* Keeps its width and lets the details shorten, so its pencil never wraps below. */
+  .stage__title {
+    flex: none;
+    max-width: 65%;
+    font-weight: 600;
   }
 
-  .sections__toggle--open :global(.icon) {
-    transform: rotate(180deg);
+  .stage__details {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .sections__editor {
-    margin-top: 12px;
+  .stage__editor {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .stage__empty {
+    flex: 1;
+    align-content: center;
+  }
+
+  .stage__path {
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 1000px) {
+    .project-header__nav {
+      display: inline-flex;
+    }
+
+    .workspace__columns {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .sections {
+      position: absolute;
+      z-index: 4;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 280px;
+      box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+      visibility: hidden;
+      transform: translateX(-100%);
+      transition:
+        transform 0.15s,
+        visibility 0.15s;
+    }
+
+    .sections--open {
+      visibility: visible;
+      transform: none;
+    }
+
+    .workspace__scrim {
+      position: absolute;
+      z-index: 3;
+      inset: 0;
+      display: block;
+      background: rgb(0 0 0 / 0.25);
+      cursor: default;
+    }
   }
 </style>

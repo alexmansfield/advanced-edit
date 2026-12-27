@@ -1,8 +1,9 @@
 <!--
-  A section opened up: its player, with the trim's ends and each cut's edges
+  The selected section: its player, with the trim's ends and each cut's edges
   to drag on the timeline, and under it the way to mark a new cut ("Cut from
-  here", play or scrub, "End cut here") and the list of cuts, each with a
-  label to edit, a way to hear it, and a way to put it back.
+  here", play or scrub, "End cut here"). "Left out" opens the list of trims
+  and cuts, each with a label to edit, a way to hear it, and a way to put it
+  back; it starts closed, leaving its room to the video.
   The file itself is never changed; the export follows the trim and cuts.
 -->
 <script lang="ts">
@@ -15,10 +16,12 @@
   interface Props {
     /** A section with a file that can be played. */
     section: Section
+    /** Whether the list of trims and cuts is open. */
+    showRemovals?: boolean
     onSaved: () => Promise<void>
   }
 
-  let { section, onSaved }: Props = $props()
+  let { section, showRemovals = $bindable(false), onSaved }: Props = $props()
 
   /** How far before a cut "Play across" starts, so you hear the join. */
   const LEAD_IN_MS = 2_000
@@ -42,9 +45,7 @@
       ? { startMs: section.trimEndMs, endMs: file.durationMs }
       : null
   )
-  const hasRemovals = $derived(
-    trimmedStart !== null || trimmedEnd !== null || section.cuts.length > 0
-  )
+  const removalCount = $derived(section.cuts.length + (trimmedStart ? 1 : 0) + (trimmedEnd ? 1 : 0))
 
   /** Run a change and reload; a refusal shows under the tools. */
   async function attempt(work: () => Promise<unknown>): Promise<void> {
@@ -95,27 +96,29 @@
 </script>
 
 <div class="section-editor">
-  <SectionPlayer
-    bind:this={player}
-    bind:skipCuts
-    fileId={file.id}
-    durationMs={file.durationMs}
-    trimStartMs={section.trimStartMs}
-    trimEndMs={section.trimEndMs}
-    cuts={section.cuts}
-    {markedMs}
-    onTrimChange={(startMs, endMs) =>
-      saveDragged(() => window.editor.sections.trim(section.id, startMs, endMs))}
-    onCutChange={(cutId, startMs, endMs) =>
-      saveDragged(() =>
-        window.editor.sections.updateCut(
-          cutId,
-          startMs,
-          endMs,
-          section.cuts.find((cut) => cut.id === cutId)?.label ?? null
-        )
-      )}
-  />
+  <div class="section-editor__player">
+    <SectionPlayer
+      bind:this={player}
+      bind:skipCuts
+      fileId={file.id}
+      durationMs={file.durationMs}
+      trimStartMs={section.trimStartMs}
+      trimEndMs={section.trimEndMs}
+      cuts={section.cuts}
+      {markedMs}
+      onTrimChange={(startMs, endMs) =>
+        saveDragged(() => window.editor.sections.trim(section.id, startMs, endMs))}
+      onCutChange={(cutId, startMs, endMs) =>
+        saveDragged(() =>
+          window.editor.sections.updateCut(
+            cutId,
+            startMs,
+            endMs,
+            section.cuts.find((cut) => cut.id === cutId)?.label ?? null
+          )
+        )}
+    />
+  </div>
 
   <div class="section-editor__tools">
     <div class="cluster">
@@ -137,13 +140,26 @@
         Cutting from {formatClock(markedMs, 2)}. Play or scrub to where the cut should end.
       {/if}
     </p>
+    {#if removalCount > 0}
+      <button
+        class="btn btn--ghost btn--s section-editor__toggle"
+        class:section-editor__toggle--open={showRemovals}
+        type="button"
+        aria-expanded={showRemovals}
+        title={showRemovals ? 'Hide the trims and cuts' : 'List the trims and cuts'}
+        onclick={() => (showRemovals = !showRemovals)}
+      >
+        Left out ({removalCount})
+        <Icon name="chevron" />
+      </button>
+    {/if}
   </div>
 
   {#if error}
     <p class="text-xs" data-intent="danger">{error}</p>
   {/if}
 
-  {#if hasRemovals}
+  {#if showRemovals && removalCount > 0}
     <div class="section-editor__removals">
       <p class="section-editor__explain text-xs text-secondary">
         Left out of the export. A trim takes time off the start or end; a cut takes out a stretch in
@@ -285,16 +301,37 @@
 
 <style>
   .section-editor {
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 10px;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .section-editor__player {
+    flex: 1;
+    min-height: 0;
   }
 
   .section-editor__tools {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: 8px 16px;
+    min-height: 28px;
+  }
+
+  .section-editor__toggle {
+    margin-left: auto;
+  }
+
+  .section-editor__toggle :global(.icon) {
+    transition: transform 0.15s;
+  }
+
+  /* The list opens upwards into the video's room, so the arrow points up until then. */
+  .section-editor__toggle:not(.section-editor__toggle--open) :global(.icon) {
+    transform: rotate(180deg);
   }
 
   .section-editor__hint {
@@ -303,7 +340,11 @@
 
   .section-editor__removals {
     display: grid;
+    flex: none;
+    align-content: start;
     gap: 6px;
+    max-height: min(30vh, 260px);
+    overflow-y: auto;
   }
 
   .section-editor__explain {

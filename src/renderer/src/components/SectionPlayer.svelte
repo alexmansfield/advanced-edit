@@ -10,6 +10,8 @@
   timeline in around it, so an edge can be put on the end of a word, and the
   video shows the frame at the edge; letting go saves it. `markedMs` draws a
   cut being marked, from there to the playhead.
+  It fills the height it's given: the timeline takes what it needs along the
+  bottom and the video gets the rest.
   The file itself is never changed.
 -->
 <script lang="ts">
@@ -69,6 +71,8 @@
   const ZOOM_DURATION_MS = 200
   /** Within this share of either side, a dragged edge carries the view along. */
   const PAN_MARGIN = 0.08
+  /** The same for the pointer, but never wider than this, however wide the timeline. */
+  const PAN_MARGIN_MAX_PX = 40
   /** How fast the view is carried along: this share of its width per frame. */
   const PAN_STEP = 1 / 60
   /** Arrow keys move a focused edge this far; with Shift, ten times as far. */
@@ -461,7 +465,7 @@
       const panned = panToKeep(
         zoomedView,
         reachable,
-        length * PAN_MARGIN,
+        length * Math.min(PAN_MARGIN, PAN_MARGIN_MAX_PX / width),
         wholeView,
         length * PAN_STEP
       )
@@ -895,6 +899,8 @@
     flex-direction: column;
     gap: 8px;
     width: 100%;
+    height: 100%;
+    min-height: 0;
   }
 
   .section-player:fullscreen {
@@ -905,28 +911,21 @@
 
   .section-player__screen {
     position: relative;
-    display: flex;
-    justify-content: center;
+    flex: 1;
+    min-height: 140px;
     border-radius: var(--radius);
     background: #000;
     overflow: hidden;
   }
 
-  .section-player:fullscreen .section-player__screen {
-    flex: 1;
-    min-height: 0;
-  }
-
+  /* Out of the flow, so the video's own size never pushes the timeline down. */
   .section-player__video {
-    display: block;
+    position: absolute;
+    inset: 0;
     width: 100%;
-    max-height: 60vh;
-    cursor: pointer;
-  }
-
-  .section-player:fullscreen .section-player__video {
-    max-height: none;
     height: 100%;
+    object-fit: contain;
+    cursor: pointer;
   }
 
   /* Over the video, bottom right (and play · time bottom left): shown while
@@ -1019,7 +1018,8 @@
   .section-player__timeline {
     position: relative;
     display: grid;
-    grid-template-rows: 44px auto;
+    flex: none;
+    grid-template-rows: clamp(44px, 8vh, 84px) auto;
     align-items: center;
     row-gap: 6px;
   }
