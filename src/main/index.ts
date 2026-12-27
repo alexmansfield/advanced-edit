@@ -1,4 +1,4 @@
-import { app, BrowserWindow, protocol, shell } from 'electron'
+import { app, BrowserWindow, protocol, screen, shell } from 'electron'
 import { join } from 'node:path'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
 import { openDatabase, watchOutsideChanges } from './database'
@@ -17,6 +17,13 @@ import { MezzanineCache } from './export/mezzanine-cache'
 import { EXPORT_SETTINGS } from './export/settings'
 import { isSafeExternalLink } from './navigation'
 import { APP_NAME, userDataFolder } from './user-data'
+import {
+  DEFAULT_SIZE,
+  fitToArea,
+  readWindowState,
+  SMALLEST_SIZE,
+  writeWindowState
+} from './window-state'
 
 /**
  * `media://file/<id>` plays library files. It must be registered before the
@@ -53,11 +60,17 @@ if (isTestRun) {
 }
 
 function createWindow(): void {
+  // It opens the way it was left, on the nearest display if that one has gone.
+  const statePath = join(app.getPath('userData'), 'window.json')
+  const saved = readWindowState(statePath)
+  const placement = saved
+    ? fitToArea(saved.bounds, screen.getDisplayMatching(saved.bounds).workArea)
+    : DEFAULT_SIZE
+
   const mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 900,
-    minHeight: 640,
+    ...placement,
+    minWidth: SMALLEST_SIZE.width,
+    minHeight: SMALLEST_SIZE.height,
     show: false,
     title: app.isPackaged ? APP_NAME : `${APP_NAME} (Dev)`,
     webPreferences: {
@@ -71,7 +84,26 @@ function createWindow(): void {
 
   // Keep the title above, not the page's <title>, so a development copy is labelled.
   mainWindow.on('page-title-updated', (event) => event.preventDefault())
-  mainWindow.on('ready-to-show', () => (isTestRun ? mainWindow.showInactive() : mainWindow.show()))
+  mainWindow.once('ready-to-show', () => {
+    if (isTestRun) {
+      mainWindow.showInactive()
+    } else {
+      mainWindow.show()
+    }
+
+    if (saved?.isFullScreen) {
+      mainWindow.setFullScreen(true)
+    } else if (saved?.isMaximized) {
+      mainWindow.maximize()
+    }
+  })
+  mainWindow.on('close', () =>
+    writeWindowState(statePath, {
+      bounds: mainWindow.getNormalBounds(),
+      isMaximized: mainWindow.isMaximized(),
+      isFullScreen: mainWindow.isFullScreen()
+    })
+  )
 
   // The app never opens windows of its own: web links go to the browser.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
